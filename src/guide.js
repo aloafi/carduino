@@ -37,7 +37,7 @@ export class Guide {
   open(id) {
     const L = LESSONS.find((l) => l.id === id); if (!L) return;
     const m = $('#lessonIntro');
-    const parts = L.parts.length ? L.parts.map((p) => `<li><span class="pi">${PART_ICON[p.type]}</span>${esc(partLabel(p))}<b>×${p.count}</b></li>`).join('') + '<li><span class="pi">🧵</span>أسلاك توصيل<b>∞</b></li>' : `<li><span class="pi">${L.mode === 'solder' ? '🔥' : '🔬'}</span>${L.mode === 'solder' ? 'محطة لحام + قصدير + لوحة تدريب' : 'الدائرة جاهزة على الطاولة + الملتيميتر'}</li>`;
+    const parts = L.parts.length ? L.parts.map((p) => `<li><span class="pi">${PART_ICON[p.type]}</span>${esc(partLabel(p))}<b>×${p.count}</b></li>`).join('') + '<li><span class="pi">🧵</span>أسلاك توصيل<b>∞</b></li>' : `<li><span class="pi">${L.mode === 'solder' ? '🔥' : '🔬'}</span>${L.mode === 'solder' ? (L.project ? 'لوحة PCB + كيس القطع + محطة لحام' : 'محطة لحام + قصدير + لوحة تدريب') : 'الدائرة جاهزة على الطاولة + الملتيميتر'}</li>`;
     m.querySelector('.li-body').innerHTML = `
       <div class="li-emoji">${L.emoji}</div>
       <div class="li-tags"><span class="tag lv-${L.level}">${L.level}</span><span class="tag">⏱ ${L.minutes} دقائق</span>${L.challenge ? '<span class="tag hot">🏆 تحدّي</span>' : ''}</div>
@@ -65,7 +65,7 @@ export class Guide {
       this.lab.meter = { red: null, black: null };
       app.goView('tray');
     } else {
-      app.solder.newBoard(); app.solder.cleanCount = 0;
+      app.solder.loadProject(L.project || 'practice'); app.solder.cleanCount = 0;
     }
     document.body.classList.add('in-lesson');
     $('#coach').classList.remove('hidden', 'mini');

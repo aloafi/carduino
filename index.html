@@ -117,24 +117,43 @@
 
     <div id="solderHud" class="solder-only hidden">
       <div class="panel sh-main">
-        <h3>🔥 محطة اللحام</h3>
-        <label>حرارة الكاوية: <b id="shSetT">340°C</b></label>
-        <input id="shTemp" type="range" min="200" max="450" step="5" value="340" />
-        <div class="sh-ideal" id="shIdeal"></div>
-        <label>نوع القصدير</label>
-        <select id="shType"></select>
-        <div class="sh-read">
-          <div><small>الرأس</small><b id="shTip">25°</b></div>
-          <div><small>النقطة</small><b id="shPad">—</b></div>
-          <div><small>أكسدة الرأس</small><div class="bar"><i id="shOx"></i></div></div>
-        </div>
-        <div class="sh-btns">
-          <button id="shClean" class="c-btn sky">🧽 نظّف</button>
-          <button id="shPump" class="c-btn">🧹 شفاط</button>
-          <button id="shNew" class="c-btn">🔄 جديدة</button>
-        </div>
-        <p class="sh-tip" id="shTipText"></p>
-        <button id="shAsk" class="c-btn pink wide">✨ قيّم لحامي</button>
+        <div class="sh-top"><h3>🔥 ورشة اللحام</h3><button id="shProjects" class="c-btn sm yellow">📦 المشاريع</button></div>
+        <div class="sh-proj" id="shProjName"></div>
+        <div class="sh-steps" id="shSteps"></div>
+        <section id="shInsert" class="sh-sec">
+          <p class="sh-help">اختر قطعة من الكيس، ثم انقر <b>وسادتها</b> على اللوحة حسب الطباعة البيضاء. للقطع القطبية: الوسادة اللي تنقرها أول = الطرف 1 (المربعة/علامة +).</p>
+          <div id="shBag" class="bag"></div>
+          <button id="shToSolder" class="c-btn mint wide">🔄 اقلب اللوحة وابدأ اللحام</button>
+        </section>
+        <section id="shIron" class="sh-sec">
+          <label>حرارة الكاوية: <b id="shSetT">340°C</b></label>
+          <input id="shTemp" type="range" min="200" max="450" step="5" value="340" />
+          <div class="sh-ideal" id="shIdeal"></div>
+          <select id="shType"></select>
+          <div class="sh-read">
+            <div><small>الرأس</small><b id="shTip">25°</b></div>
+            <div><small>النقطة</small><b id="shPad">—</b></div>
+            <div><small>أكسدة الرأس</small><div class="bar"><i id="shOx"></i></div></div>
+          </div>
+          <div class="sh-btns">
+            <button id="shClean" class="c-btn sky">🧽 نظّف</button>
+            <button id="shPump" class="c-btn">🧹 شفاط</button>
+            <button id="shNew" class="c-btn">🔄 من جديد</button>
+          </div>
+          <p class="sh-tip" id="shTipText"></p>
+          <button id="shToTrim" class="c-btn mint wide">✂️ التالي: قص الأرجل</button>
+        </section>
+        <section id="shTrim" class="sh-sec">
+          <p class="sh-help">بالقطّاعة، انقر على كل رجل طويلة بعد لحامها. القص قريب من النقطة بدون ما تجرح القصدير.</p>
+          <div class="bar big"><i id="shTrimBar"></i></div><p class="sh-help" id="shTrimTxt"></p>
+          <button id="shToTest" class="c-btn mint wide">⚡ التالي: الاختبار</button>
+        </section>
+        <section id="shTest" class="sh-sec">
+          <div class="sh-btns2"><button id="shBat" class="c-btn yellow">🔋 وصّل البطارية</button><button id="shPower" class="c-btn mint">⏻ تشغيل</button></div>
+          <div id="shInputs"></div>
+          <ul id="shReport"></ul>
+        </section>
+        <button id="shAsk" class="c-btn pink wide">✨ قيّم شغلي</button>
       </div>
       <div class="panel sh-joints"><h4>النقاط <span id="shAvg"></span></h4><ul id="shList"></ul></div>
     </div>
@@ -238,8 +257,13 @@
     <div class="modal-btns"><button id="ldNext" class="c-btn mint big">الدرس التالي ←</button><button id="ldLab" class="c-btn yellow">جرّب بحرية في المختبر</button><button id="ldHome" class="c-btn">المسار</button></div>
   </div></div>
 
+  <div id="projModal" class="modal hidden"><div class="modal-card wide-card">
+    <h2>📦 مشاريع اللحام</h2><p class="li-goal">كل مشروع لوحة PCB حقيقية بقطع حقيقية: ركّب ← الحم ← قص ← شغّل. لو لحامك سيء، الدائرة ما تشتغل!</p>
+    <div id="projList" class="proj-list"></div>
+    <div class="modal-btns"><button id="projClose" class="c-btn">إغلاق</button></div>
+  </div></div>
   <div id="toasts"></div>
-  <div id="loading"><div class="ld"><svg class="logo pulse"><use href="#mascot"/></svg><p>جاري تجهيز الطاولة…</p></div></div>
+  <div id="loading"><div class="ld"><svg class="logo pulse"><use href="#mascot"/></svg><p id="loadTxt">جاري تجهيز الطاولة…</p><div class="load-bar"><i id="loadBar"></i></div></div></div>
 </div>
 <script type="module" src="/src/main.js"></script>
 </body>

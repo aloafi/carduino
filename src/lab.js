@@ -82,7 +82,7 @@ export class Lab {
     for (const k in ARD.power) T('ard:' + k, ardNet(k), this.ard.localToWorld(new THREE.Vector3(ARD.power[k], ARD.top + ARD.headerH, ARD.zPow)), 'ard', 'أردوينو ' + ardLabel(k));
     for (let n = 1; n <= 40; n++) {
       const p = piPinPos(n); const name = PI_HEADER[n - 1];
-      T('pi:' + n, 'pi:' + name, this.pi.localToWorld(new THREE.Vector3(p.x, PI.top + 1.4, p.z)), 'pi', `راسبيري: دبوس ${n} — ${name}`);
+      T('pi:' + n, 'pi:' + name, this.pi.localToWorld(new THREE.Vector3(p.x, PI.top + 3.3, p.z)), 'pi', `راسبيري: دبوس ${n} — ${name}`);
     }
     T('bat:+', 'bat:+', this.bat.localToWorld(new THREE.Vector3(BAT.plusX, BAT.H + 1.0, 0)), 'bat', 'البطارية (+)');
     T('bat:-', 'bat:-', this.bat.localToWorld(new THREE.Vector3(BAT.minusX, BAT.H + 1.0, 0)), 'bat', 'البطارية (−)');
@@ -348,7 +348,7 @@ export class Lab {
       if (c.type === 'led') { o.userData.bodyMat.color.set(0x2a2420); o.userData.bodyMat.opacity = 1; o.userData.bodyMat.emissiveIntensity = 0; }
       if (c.type === 'resistor') o.userData.bodyMat.color.set(0x2b2016);
     }
-    if (c.type === 'button' && c.props.pressed) o.userData.cap.position.y = o.userData.capY - 0.25;
+    if (c.type === 'button' && c.props.pressed) o.userData.cap.position.y = o.userData.capY - (o.userData.pressDepth ?? 0.25);
     this.root.add(o);
     this.objects.set(c.id, o);
     if (c.type === 'wire') {
@@ -520,7 +520,7 @@ export class Lab {
   setPressed(c, v) {
     c.props.pressed = v;
     const o = this.objects.get(c.id);
-    if (o) o.userData.cap.position.y = o.userData.capY - (v ? 0.25 : 0);
+    if (o) o.userData.cap.position.y = o.userData.capY - (v ? (o.userData.pressDepth ?? 0.25) : 0);
     this.dirty = true;
     this.log({ type: v ? 'press' : 'release', id: c.id });
     this.emit('press', c, v);
@@ -543,7 +543,7 @@ export class Lab {
       const o = this.objects.get(c.id); const st = r.comp[c.id]; if (!o || !st) continue;
       if (c.type === 'led' && !c.burned) {
         const b = st.brightness;
-        o.userData.bodyMat.emissiveIntensity = b * 9; o.userData.dieMat.emissiveIntensity = b * 14;
+        o.userData.bodyMat.emissiveIntensity = b * 3; o.userData.dieMat.emissiveIntensity = b * 6;
         o.userData.glow.material.opacity = Math.min(0.95, b * 0.8);
         o.userData.glow.scale.setScalar(3 + b * 4);
         if (b > 0.03) leds.push({ b, pos: o.userData.center, color: o.userData.color });
@@ -558,7 +558,7 @@ export class Lab {
     this.ledLights.forEach((l, i) => { const L = leds[i]; if (L) { l.intensity = L.b * 40; l.color.set(L.color); l.position.copy(L.pos).add(new THREE.Vector3(0, 1.2, 0)); } else l.intensity = 0; });
     // LED اللوحة
     const v13 = (r.V.get('ard:D13') ?? 0) - (r.V.get('ard:GND') ?? 0);
-    this.ard.userData.ledL.emissiveIntensity = v13 > 2.5 ? 6 : v13 > 0.5 ? v13 : 0;
+    this.ard.userData.ledL.emissiveIntensity = v13 > 2.5 ? 3 : v13 > 0.5 ? v13 * 0.6 : 0;
     // الطنان
     const buzz = this.components.find((c) => c.type === 'buzzer' && r.comp[c.id]?.active);
     let freq = 2400;
@@ -592,8 +592,8 @@ export class Lab {
     }
     for (const c of this.components) if (c.type === 'buzzer' && this.result?.comp[c.id]?.active) { const o = this.objects.get(c.id); o.userData.body.position.y = o.userData.baseY + Math.sin(t * 90) * 0.03; }
     if (this.selected && this.selBox.visible) this.selBox.update();
-    if (this.app.piRT?.running) this.pi.userData.ledAct.emissiveIntensity = Math.random() < 0.2 ? 6 : 0.4; else this.pi.userData.ledAct.emissiveIntensity = 0;
-    this.ard.userData.ledTX.emissiveIntensity = Math.max(0, this.ard.userData.ledTX.emissiveIntensity - dt * 30);
+    if (this.app.piRT?.running) this.pi.userData.ledAct.emissiveIntensity = Math.random() < 0.2 ? 3 : 0.3; else this.pi.userData.ledAct.emissiveIntensity = 0;
+    this.ard.userData.ledTX.emissiveIntensity = Math.max(0, this.ard.userData.ledTX.emissiveIntensity - dt * 12);
   }
 
   // ——————————————————————————— صينية القطع والدروس الموجّهة
