@@ -1,156 +1,263 @@
-// ومضة — الدروس والتحديات العملية (يتم التحقق منها تلقائياً من المحاكي)
+// ومضة — الدروس العملية الموجّهة: المدرب يجهّز القطع ويوري، والمتدرب يطبّق بنفسه
 import { LED_COLORS } from './sim.js';
 
-const leds = (ctx) => ctx.lab.components.filter((c) => c.type === 'led');
-const ledOn = (ctx, c) => !!ctx.res?.comp[c.id]?.active;
-const hasWireBetween = (ctx, netA, prefix) => ctx.lab.components.some((c) => c.type === 'wire' && c.t.map(ctx.lab.netOf).some((n) => n === netA) && c.t.map(ctx.lab.netOf).some((n) => n.startsWith(prefix)));
+// ———————————————————————————— أدوات التحقق
+const nets = (ctx, ts) => ts.map(ctx.lab.netOf);
+const POLAR = { led: true, buzzer: true };
+/** يتحقق أن قطعة من نوع معين موصولة «كهربائياً» مثل الهدف (أي فتحة في نفس العمود مقبولة) */
+export function placedLike(ctx, type, target, props = {}) {
+  const want = nets(ctx, target);
+  return ctx.lab.components.some((c) => {
+    if (c.type !== type || c.burned) return false;
+    if (props.color && c.props.color !== props.color) return false;
+    if (props.ohms && c.props.ohms !== props.ohms) return false;
+    const got = nets(ctx, c.t);
+    if (type === 'pot') return got[1] === want[1] && new Set([got[0], got[2]]).size === 2 && [got[0], got[2]].every((n) => n === want[0] || n === want[2]);
+    if (POLAR[type]) return got[0] === want[0] && got[1] === want[1];
+    return (got[0] === want[0] && got[1] === want[1]) || (got[0] === want[1] && got[1] === want[0]);
+  });
+}
+const ledOnAny = (ctx) => ctx.lab.components.some((c) => c.type === 'led' && ctx.res?.comp[c.id]?.active);
+const meterOn = (ctx, a, b, lo, hi) => {
+  const m = ctx.lab.meter; if (!m.red || !m.black) return false;
+  const r = ctx.lab.meterReading(); if (r?.v == null) return false;
+  const na = ctx.lab.netOf(m.red), nb = ctx.lab.netOf(m.black);
+  return na === ctx.lab.netOf(a) && nb === ctx.lab.netOf(b) && r.v >= lo && r.v <= hi;
+};
+const code = (ctx, k) => ctx.app.getCode(k).replace(/\/\/[^\n]*/g, '').replace(/#[^\n]*/g, '');
+const W = (a, b, color = 'yellow') => ({ type: 'wire', t: [a, b], props: { color } });
 
+// ———————————————————————————— قوالب الكود
+const BLINK = `// برنامج الوميض — أول برنامج لكل مبرمج أردوينو
+const int ledPin = 13;      // المنفذ الموصول بالـLED
+
+void setup() {
+  pinMode(ledPin, OUTPUT);  // نجهّز المنفذ كمخرج
+}
+
+void loop() {
+  digitalWrite(ledPin, HIGH);  // تشغيل: 5V
+  delay(1000);                 // انتظر ثانية
+  digitalWrite(ledPin, LOW);   // إطفاء: 0V
+  delay(1000);
+}
+`;
+const BUTTON = `// قراءة زر مع مقاومة السحب الداخلية
+const int buttonPin = 2;
+const int ledPin = 13;
+
+void setup() {
+  pinMode(buttonPin, INPUT_PULLUP);  // الراحة = HIGH، الضغط = LOW
+  pinMode(ledPin, OUTPUT);
+}
+
+void loop() {
+  if (digitalRead(buttonPin) == ____) {   // ← اكتب الحالة عند الضغط
+    digitalWrite(ledPin, HIGH);
+  } else {
+    digitalWrite(ledPin, LOW);
+  }
+}
+`;
+const DIMMER = `// البوتنشيوميتر يتحكم في سطوع الـLED
+void setup() {
+  pinMode(9, OUTPUT);
+  Serial.begin(9600);
+}
+
+void loop() {
+  int value = analogRead(A0);                    // 0 – 1023
+  int bright = map(value, 0, 1023, 0, ____);     // ← أقصى قيمة لـ PWM؟
+  analogWrite(9, bright);
+  Serial.println(value);
+  delay(20);
+}
+`;
+const PI_BLINK = `# وميض LED من الراسبيري باي بلغة بايثون
+from gpiozero import LED
+from time import sleep
+
+led = LED(__)     # ← اكتب رقم GPIO (ترقيم BCM) للدبوس 11
+
+while True:
+    led.on()
+    print("ON")
+    sleep(0.5)
+    led.off()
+    print("OFF")
+    sleep(0.5)
+`;
+
+// ———————————————————————————— الدروس
 export const LESSONS = [
   {
-    id: 'first-led', level: 'مبتدئ', mode: 'lab', title: 'أول دائرة: LED وبطارية',
-    theory: 'الدائرة الكهربائية مسار مغلق يتحرك فيه التيار من الموجب (+) عبر الأحمال ثم يعود إلى السالب (−). الـLED ثنائي له اتجاه: الساق الطويلة (الأنود) جهة الموجب.',
-    steps: ['اختر أداة «سلك» ووصّل قطب البطارية (+) بخط الموجب في البريدبورد، والقطب (−) بخط السالب.', 'ركّب مقاومة 470Ω من عمود متصل بالموجب إلى عمود جديد.', 'ركّب LED: أول نقرة = الأنود (+) في عمود المقاومة، الثانية = الكاثود في عمود آخر.', 'وصّل عمود الكاثود بخط السالب بسلك أسود.'],
-    example: 'battery',
-    check: (ctx) => (ctx.res?.src.bat?.i || 0) > 0.001 && leds(ctx).some((c) => ledOn(ctx, c)),
+    id: 'first-circuit', emoji: '💡', level: 'مبتدئ', mode: 'lab', minutes: 5,
+    title: 'أول دائرة: نولّع LED',
+    goal: 'تبني دائرة مغلقة من البطارية إلى LED وتفهم ليش نحتاج المقاومة.',
+    parts: [{ type: 'resistor', props: { ohms: 470 }, count: 1 }, { type: 'led', props: { color: 'red' }, count: 1 }],
+    setup: { battery: { v: 9 }, components: [] },
+    steps: [
+      { say: 'هذي بطارية 9 فولت. أول خطوة ننقل الطاقة للبريدبورد عن طريق «خطوط الطاقة» الطويلة على الأطراف.', do: 'اختر أداة «سلك» ثم وصّل قطب البطارية الموجب (+) بخط الموجب الأحمر في الأسفل.', focus: 'battery', ghost: W('bat:+', 'bb:bp1', 'red'), check: (c) => placedLike(c, 'wire', ['bat:+', 'bb:bp1']), hint: 'انقر على القطب + فوق البطارية، ثم انقر أي فتحة في الخط الأحمر (+) أسفل البريدبورد.' },
+      { say: 'ممتاز! الحين نوصّل السالب. اللون الأسود للسالب عادة متعارف عليه بين المهندسين.', do: 'وصّل قطب البطارية السالب (−) بخط السالب الأزرق.', focus: 'battery', ghost: W('bat:-', 'bb:bn1', 'black'), check: (c) => placedLike(c, 'wire', ['bat:-', 'bb:bn1']) },
+      { say: 'جهّزت لك في الصينية مقاومة 470Ω (أصفر-بنفسجي-بني). المقاومة تحدّ من التيار عشان ما يحترق الـLED.', do: 'خذ المقاومة من الصينية وركّبها: طرف في خط الموجب، والطرف الثاني في العمود 10.', focus: 'breadboard', ghost: { type: 'resistor', t: ['bb:bp8', 'bb:j10'], props: { ohms: 470 } }, check: (c) => placedLike(c, 'resistor', ['bb:bp8', 'bb:j10']), hint: 'كل فتحات العمود الواحد (f إلى j) متصلة ببعض — مرّر الماوس فوق أي فتحة وشوف.' },
+      { say: 'الـLED له اتجاه! الساق الطويلة هي الأنود (+) والقصيرة الكاثود (−)، وجهة الكاثود فيها حافة مسطّحة.', do: 'ركّب الـLED: أول نقرة (الموجب) في العمود 10، والثانية في العمود 11.', focus: 'breadboard', ghost: { type: 'led', t: ['bb:f10', 'bb:f11'], props: { color: 'red' } }, check: (c) => placedLike(c, 'led', ['bb:f10', 'bb:f11']), hint: 'أول فتحة تنقرها للـLED هي الموجب (+).' },
+      { say: 'باقي شي واحد: التيار لازم يرجع للبطارية. الدائرة لازم تكون «مغلقة».', do: 'وصّل سلك من العمود 11 إلى خط السالب الأزرق.', focus: 'breadboard', ghost: W('bb:j11', 'bb:bn12', 'black'), check: (c) => ledOnAny(c), hint: 'السلك يبدأ من أي فتحة في العمود 11 (f–j) وينتهي في الخط الأزرق.' },
+      { say: '🎉 ولّع! شايف النقاط الذهبية تمشي في الأسلاك؟ هذا اتجاه التيار الاصطلاحي من + إلى −.', do: 'اضغط على البطارية وغيّر جهدها إلى 5V، ولاحظ كيف يخف السطوع.', focus: 'battery', check: (c) => c.lab.battery.v === 5 && ledOnAny(c), hint: 'استخدم أداة «تحديد» واضغط على جسم البطارية، تطلع لك لوحة فيها الجهد.' },
+      { say: 'التيار قلّ لأن الجهد قلّ — هذا قانون أوم: I = (V − 1.8) ÷ R.', do: 'اضغط على الـLED وشوف قراءة التيار الحيّة في لوحة الخصائص.', check: (c) => c.lab.components.find((x) => x.id === c.lab.selected)?.type === 'led' },
+    ],
+    outro: 'بنيت أول دائرة كاملة: مصدر ← مقاومة ← LED ← رجوع للمصدر. هذا المسار المغلق هو أساس كل الإلكترونيات.',
   },
   {
-    id: 'why-resistor', level: 'مبتدئ', mode: 'lab', title: 'ليش نحتاج المقاومة؟ (تجربة الاحتراق)',
-    theory: 'الـLED ما يحد التيار بنفسه. بدون مقاومة يمر تيار كبير جداً فيحترق. المقاومة تحد التيار حسب قانون أوم: I = (V − Vf) ÷ R.',
-    steps: ['وصّل LED مباشرة بالبطارية 9V بدون مقاومة وراقب ما يحدث 💥', 'احذف الـLED المحترق (أو أصلحه من لوحة الخصائص).', 'أضف مقاومة مناسبة على التوالي وتأكد أن الـLED يضيء بأمان.'],
-    check: (ctx) => ctx.track.burnedLed && leds(ctx).some((c) => ledOn(ctx, c) && ctx.res.comp[c.id].i < 0.021),
+    id: 'ohm-meter', emoji: '🔬', level: 'مبتدئ', mode: 'lab', minutes: 6,
+    title: 'الملتيميتر وقانون أوم عملياً',
+    goal: 'تقيس الجهد بالملتيميتر الحقيقي وتتحقق من قانون أوم بيدك.',
+    parts: [],
+    setup: { battery: { v: 9 }, components: [W('bat:+', 'bb:bp1', 'red'), W('bat:-', 'bb:bn1', 'black'), { id: 'R1', type: 'resistor', t: ['bb:bp8', 'bb:j10'], props: { ohms: 470 } }, { id: 'LED1', type: 'led', t: ['bb:f10', 'bb:f11'], props: { color: 'red' } }, W('bb:j11', 'bb:bn12', 'black')].map((x, i) => ({ id: x.id || 'W' + (i + 1), ...x })) },
+    steps: [
+      { say: 'جهّزت لك دائرة الدرس السابق. على يمين الطاولة ملتيميتر رقمي — قرصه مضبوط على V⎓ (جهد مستمر).', do: 'اختر أداة «ملتيميتر» من الأدوات.', focus: 'dmm', check: (c) => c.lab.tool === 'meter' },
+      { say: 'الجهد دائماً يُقاس بين نقطتين. المجس الأحمر على النقطة الأعلى جهداً، والأسود على المرجع.', do: 'ضع المجس الأحمر على خط الموجب (+) والأسود على خط السالب (−).', focus: 'breadboard', ghost: { type: 'mark', t: ['bb:bp14', 'bb:bn20'] }, check: (c) => meterOn(c, 'bb:bp14', 'bb:bn20', 7, 9.5), hint: 'انقر فتحة في الخط الأحمر أولاً (المجس الأحمر)، ثم فتحة في الخط الأزرق.' },
+      { say: 'تقريباً 9V — جهد البطارية مع هبوط بسيط بسبب مقاومتها الداخلية.', do: 'الحين قس الجهد على المقاومة: الأحمر على خط الموجب، والأسود على العمود 10.', focus: 'breadboard', ghost: { type: 'mark', t: ['bb:bp14', 'bb:g10'] }, check: (c) => meterOn(c, 'bb:bp14', 'bb:g10', 5, 8.5) },
+      { say: 'حوالي 7V على المقاومة. يعني التيار = 7 ÷ 470 ≈ 15mA. 👌', do: 'قس الجهد على الـLED نفسه: الأحمر على العمود 10، والأسود على العمود 11.', focus: 'breadboard', ghost: { type: 'mark', t: ['bb:g10', 'bb:g11'] }, check: (c) => meterOn(c, 'bb:g10', 'bb:g11', 1.5, 2.6) },
+      { say: 'حوالي 2V فقط! هذا «الجهد الأمامي» للـLED، وهو شبه ثابت. 9V = 7V (مقاومة) + 2V (LED) — هذا قانون كيرشوف للجهد.', do: 'اختر «تحديد»، اضغط على المقاومة وغيّرها إلى 1kΩ وراقب السطوع.', focus: 'breadboard', check: (c) => c.lab.components.some((x) => x.type === 'resistor' && x.props.ohms === 1000) },
+      { say: 'السطوع خفّ لأن التيار صار ≈ 7mA. القاعدة: مقاومة أكبر ← تيار أقل.', do: 'تحدّي: اختر قيمة مقاومة تخلي تيار الـLED بين 10 و 20mA.', check: (c) => c.lab.components.some((x) => x.type === 'led' && (c.res.comp[x.id]?.i || 0) >= 0.01 && c.res.comp[x.id].i <= 0.02) && !c.lab.components.some((x) => x.type === 'resistor' && x.props.ohms === 1000), hint: 'جرّب 470Ω أو 680Ω — استخدم حاسبة المقاومة إذا تبغى.' },
+    ],
+    outro: 'صرت تقيس مثل الفنيين: الجهد بين نقطتين، وتتحقق من قانون أوم وقانون كيرشوف بأرقام حقيقية.',
   },
   {
-    id: 'ohms-law', level: 'مبتدئ', mode: 'lab', title: 'قانون أوم: احسب المقاومة المثالية',
-    theory: 'لـLED أحمر (Vf≈1.8V) مع بطارية 9V وتيار مستهدف 15mA: R = (9 − 1.8) ÷ 0.015 = 480Ω → أقرب قيمة قياسية 470Ω. جرّب الحاسبة أسفل الصفحة.',
-    steps: ['ركّب دائرة LED مع البطارية.', 'غيّر قيمة المقاومة من لوحة الخصائص حتى يصير التيار بين 10 و 20mA.', 'اختر الـLED وشاهد قراءة التيار الحية.'],
-    check: (ctx) => (ctx.res?.src.bat?.i || 0) > 0 && leds(ctx).some((c) => { const i = ctx.res.comp[c.id]?.i || 0; return i >= 0.010 && i <= 0.020; }),
+    id: 'button', emoji: '🔘', level: 'مبتدئ', mode: 'lab', minutes: 6,
+    title: 'الزر الضغاط: تحكّم يدوي',
+    goal: 'تركّب زر فوق القناة الوسطى وتفهم كيف يقطع ويوصل الدائرة.',
+    parts: [{ type: 'button', props: {}, count: 1 }, { type: 'resistor', props: { ohms: 330 }, count: 1 }, { type: 'led', props: { color: 'green' }, count: 1 }],
+    setup: { battery: { v: 9 }, components: [{ id: 'W1', ...W('bat:+', 'bb:tp1', 'red') }, { id: 'W2', ...W('bat:-', 'bb:tn2', 'black') }, { id: 'W3', ...W('bb:tn26', 'bb:bn26', 'black') }] },
+    steps: [
+      { say: 'جهّزت الطاقة على الخطوط العلوية، ووصلت السالب العلوي بالسفلي بسلك أسود.', do: 'خذ الزر وركّبه فوق القناة الوسطى: طرف في e15 والثاني في f15.', focus: 'breadboard', ghost: { type: 'button', t: ['bb:e15', 'bb:f15'] }, check: (c) => placedLike(c, 'button', ['bb:e15', 'bb:f15']), hint: 'القناة الوسطى تفصل النصفين — الزر يربطهم بس لما تضغطه.' },
+      { say: 'الحين نوصّل الموجب لطرف الزر العلوي.', do: 'سلك من خط الموجب العلوي إلى العمود 15 (فوق).', focus: 'breadboard', ghost: W('bb:tp13', 'bb:a15', 'red'), check: (c) => placedLike(c, 'wire', ['bb:tp13', 'bb:a15']) },
+      { say: 'الطرف السفلي للزر يكمل للمقاومة.', do: 'ركّب المقاومة 330Ω من العمود 15 (تحت) إلى العمود 19.', focus: 'breadboard', ghost: { type: 'resistor', t: ['bb:j15', 'bb:j19'], props: { ohms: 330 } }, check: (c) => placedLike(c, 'resistor', ['bb:j15', 'bb:j19']) },
+      { say: 'ثم الـLED الأخضر — انتبه للاتجاه.', do: 'الـLED: الموجب في العمود 19، والسالب في العمود 20.', focus: 'breadboard', ghost: { type: 'led', t: ['bb:i19', 'bb:i20'], props: { color: 'green' } }, check: (c) => placedLike(c, 'led', ['bb:i19', 'bb:i20']) },
+      { say: 'آخر توصيلة للأرضي.', do: 'سلك من العمود 20 إلى خط السالب السفلي.', focus: 'breadboard', ghost: W('bb:h20', 'bb:bn20', 'black'), check: (c) => placedLike(c, 'wire', ['bb:h20', 'bb:bn20']) },
+      { say: 'الدائرة جاهزة لكنها «مفتوحة» — الزر قاطع المسار.', do: 'بأداة «تحديد»، اضغط مطولاً على الزر وشوف الـLED.', focus: 'breadboard', check: (c) => Object.values(c.track.btn).some((b) => b.onP), hint: 'اضغط واستمر ضاغط على غطاء الزر الأسود.' },
+      { say: 'ولّع مع الضغط! 👏', do: 'اترك الزر وتأكد أن الـLED ينطفي.', check: (c) => Object.values(c.track.btn).some((b) => b.onP && b.offR) },
+    ],
+    outro: 'الزر مفتاح «مؤقت» (Momentary): يوصل بس وقت الضغط. هذا نفس مبدأ أزرار الريموت ولوحة المفاتيح.',
   },
   {
-    id: 'parallel', level: 'مبتدئ', mode: 'lab', title: 'التوازي: أكثر من LED',
-    theory: 'في التوازي كل فرع يأخذ نفس الجهد، لذلك كل LED يحتاج مقاومته الخاصة. لو شاركوا مقاومة واحدة، الـLED ذو الـVf الأقل يسحب أغلب التيار.',
-    steps: ['ركّب LEDين بلونين مختلفين، كل واحد مع مقاومته.', 'وصّلهم على التوازي بين الموجب والسالب.', 'تأكد أن الاثنين مضيئين.'],
-    check: (ctx) => leds(ctx).filter((c) => ledOn(ctx, c)).length >= 2,
+    id: 'ard-blink', emoji: '🟦', level: 'متوسط', mode: 'lab', minutes: 8,
+    title: 'الأردوينو: أول برنامج Blink',
+    goal: 'توصّل LED بمنفذ رقمي، تقرأ الكود، تعدّله بنفسك وتشوف النتيجة.',
+    parts: [{ type: 'resistor', props: { ohms: 220 }, count: 1 }, { type: 'led', props: { color: 'green' }, count: 1 }],
+    setup: { components: [] },
+    steps: [
+      { say: 'هذا أردوينو أونو، يشتغل من كابل USB. المنفذ 13 مخرج رقمي يعطي 5V أو 0V حسب الكود.', do: 'سلك من منفذ 13 في الأردوينو إلى العمود 6 (فوق).', focus: 'arduino', ghost: W('ard:D13', 'bb:a6', 'yellow'), check: (c) => placedLike(c, 'wire', ['ard:D13', 'bb:a6']), hint: 'المنفذ 13 في الصف العلوي من الأردوينو — مرّر فوقه وتشوف اسمه.' },
+      { say: 'منافذ الأردوينو تتحمل 40mA كحد أقصى، فالمقاومة ضرورية.', do: 'ركّب المقاومة 220Ω من العمود 6 إلى العمود 10.', focus: 'breadboard', ghost: { type: 'resistor', t: ['bb:c6', 'bb:c10'], props: { ohms: 220 } }, check: (c) => placedLike(c, 'resistor', ['bb:c6', 'bb:c10']) },
+      { say: 'الـLED الأخضر.', do: 'الموجب في العمود 10 والسالب في العمود 11.', focus: 'breadboard', ghost: { type: 'led', t: ['bb:d10', 'bb:d11'], props: { color: 'green' } }, check: (c) => placedLike(c, 'led', ['bb:d10', 'bb:d11']) },
+      { say: 'الأرضي (GND) هو المرجع المشترك — بدونه ما فيه دائرة.', do: 'سلك من GND في الأردوينو إلى خط السالب العلوي.', focus: 'arduino', ghost: W('ard:GND1', 'bb:tn1', 'black'), check: (c) => placedLike(c, 'wire', ['ard:GND1', 'bb:tn1']) },
+      { say: 'وأكمل من الـLED للأرضي.', do: 'سلك من العمود 11 إلى خط السالب العلوي.', focus: 'breadboard', ghost: W('bb:a11', 'bb:tn9', 'black'), check: (c) => placedLike(c, 'wire', ['bb:a11', 'bb:tn9']) },
+      { say: 'التوصيل جاهز! الحين خلني أكتب لك الكود… ✍️ تابع معي سطر سطر.', do: 'اقرأ الكود: setup تشتغل مرة وحدة، وloop تتكرر للأبد.', typeCode: { tab: 'ard', code: BLINK }, check: (c) => c.guide.typed },
+      { say: 'pinMode تجهّز المنفذ كمخرج، وdigitalWrite تشغّل وتطفي، وdelay تنتظر بالمللي ثانية (1000 = ثانية).', do: 'اضغط ▶ تشغيل لرفع الكود للأردوينو.', check: (c) => c.app.arduinoRT.running },
+      { say: 'شايفه يومض كل ثانية؟ ولاحظ الـLED الصغير (L) على اللوحة — هو بعد موصول بالمنفذ 13.', do: 'دورك: خلّ الوميض أسرع — غيّر الرقمين 1000 إلى 200، ثم اضغط ▶ تشغيل مرة ثانية.', check: (c) => (code(c, 'ard').match(/delay\s*\(\s*200\s*\)/g) || []).length >= 2 && c.app.arduinoRT.running && c.app.arduinoRT.code === c.app.getCode('ard'), hint: 'عدّل في المحرر مباشرة: delay(1000) ← delay(200) في السطرين.' },
+    ],
+    outro: 'برمجت أول متحكم دقيق! كل جهاز ذكي يبدأ من نفس الفكرة: مخرج رقمي + توقيت.',
   },
   {
-    id: 'button', level: 'مبتدئ', mode: 'lab', title: 'الزر الضغاط: تحكم يدوي',
-    theory: 'الزر يغلق الدائرة فقط أثناء الضغط. ركّبه فوق القناة الوسطى ليفصل بين نصفي البريدبورد.',
-    steps: ['أضف زراً على التوالي مع LED ومقاومة.', 'في وضع «تحديد»، اضغط مطولاً على الزر في المشهد (أو من لوحة خصائصه).', 'الـLED لازم يضيء مع الضغط فقط.'],
-    check: (ctx) => Object.values(ctx.track.btn).some((b) => b.onP && b.offR),
+    id: 'ard-button', emoji: '👆', level: 'متوسط', mode: 'lab', minutes: 8,
+    title: 'الأردوينو يقرأ زر (INPUT_PULLUP)',
+    goal: 'تفهم المدخل العائم ومقاومة السحب الداخلية وتكمل الكود بنفسك.',
+    parts: [{ type: 'button', props: {}, count: 1 }],
+    setup: { components: [W('ard:D13', 'bb:a6', 'yellow'), { type: 'resistor', t: ['bb:c6', 'bb:c10'], props: { ohms: 220 } }, { type: 'led', t: ['bb:d10', 'bb:d11'], props: { color: 'red' } }, W('ard:GND1', 'bb:tn1', 'black'), W('bb:a11', 'bb:tn9', 'black'), W('bb:tn26', 'bb:bn26', 'black')].map((x, i) => ({ id: x.type === 'wire' ? 'W' + (i + 1) : x.type === 'led' ? 'LED1' : 'R1', ...x })) },
+    steps: [
+      { say: 'دائرة الـLED على المنفذ 13 جاهزة. الحين نضيف زر يقرأه الأردوينو.', do: 'ركّب الزر فوق القناة: e18 و f18.', focus: 'breadboard', ghost: { type: 'button', t: ['bb:e18', 'bb:f18'] }, check: (c) => placedLike(c, 'button', ['bb:e18', 'bb:f18']) },
+      { say: 'طرف الزر الأول يروح لمنفذ رقمي — نستخدم المنفذ 2.', do: 'سلك من المنفذ 2 إلى العمود 18 (فوق).', focus: 'arduino', ghost: W('ard:D2', 'bb:a18', 'blue'), check: (c) => placedLike(c, 'wire', ['ard:D2', 'bb:a18']) },
+      { say: 'والطرف الثاني للأرضي. يعني الضغط يسحب المنفذ إلى 0V.', do: 'سلك من العمود 18 (تحت) إلى خط السالب السفلي.', focus: 'breadboard', ghost: W('bb:j18', 'bb:bn16', 'black'), check: (c) => placedLike(c, 'wire', ['bb:j18', 'bb:bn16']) },
+      { say: 'لاحظ: وقت ما يكون الزر مضغوط، المنفذ ما هو موصول بشي = «عائم» ويقرأ عشوائي. الحل INPUT_PULLUP: مقاومة داخلية تسحبه لـ5V. خلني أكتب الكود…', do: 'تابع الكود — فيه فراغ ____ لازم تكمله أنت.', typeCode: { tab: 'ard', code: BUTTON }, check: (c) => c.guide.typed },
+      { say: 'مع PULLUP: الراحة = HIGH، والضغط يوصل المنفذ بالأرضي…', do: 'اكتب مكان ____ الحالة الصحيحة عند الضغط (HIGH أو LOW)، ثم ▶ تشغيل.', check: (c) => /digitalRead\s*\(\s*buttonPin\s*\)\s*==\s*LOW/.test(code(c, 'ard')) && c.app.arduinoRT.running, hint: 'الضغط يوصل المنفذ بالـGND = صفر فولت = LOW.', wrongCode: (c) => /==\s*HIGH/.test(code(c, 'ard')) && c.app.arduinoRT.running ? 'مع HIGH بيصير الـLED شغّال وقت الراحة — عكس المطلوب. فكّر: الضغط يوصل المنفذ بأي جهد؟' : null },
+      { say: 'الكود شغّال 👌', do: 'اضغط الزر في المشهد مطولاً وشوف الـLED يستجيب.', focus: 'breadboard', check: (c) => Object.values(c.track.btn).some((b) => b.onP && b.ard) },
+    ],
+    outro: 'تعلّمت أهم فكرة في المداخل الرقمية: لا تخلّي المدخل عائم أبداً — استخدم PULLUP أو مقاومة سحب خارجية 10kΩ.',
   },
   {
-    id: 'meter', level: 'مبتدئ', mode: 'lab', title: 'الملتيميتر: قياس الجهد',
-    theory: 'الجهد يُقاس بين نقطتين. ضع المجس الأحمر على النقطة الأعلى جهداً والأسود على الأرضي أو الطرف الآخر من القطعة.',
-    steps: ['شغّل أي دائرة فيها مقاومة يمر بها تيار.', 'اختر أداة «ملتيميتر».', 'انقر طرف المقاومة الأول (أحمر) ثم الثاني (أسود). لاحظ هبوط الجهد = I × R.'],
-    check: (ctx) => {
-      const m = ctx.lab.meter; if (!m.red || !m.black) return false;
-      const a = ctx.lab.netOf(m.red), b = ctx.lab.netOf(m.black);
-      return ctx.lab.components.some((c) => c.type === 'resistor' && new Set(c.t.map(ctx.lab.netOf)).has(a) && new Set(c.t.map(ctx.lab.netOf)).has(b) && a !== b && Math.abs(ctx.res.comp[c.id]?.v || 0) > 0.3);
-    },
+    id: 'ard-dimmer', emoji: '🎛️', level: 'متقدم', mode: 'lab', minutes: 10,
+    title: 'مُخفّت إضاءة: بوتنشيوميتر + PWM',
+    goal: 'تقرأ إشارة تناظرية وتحوّلها لسطوع باستخدام map و analogWrite.',
+    parts: [{ type: 'pot', props: { ohms: 10000 }, count: 1 }],
+    setup: { components: [W('ard:D9', 'bb:a4', 'green'), { type: 'resistor', t: ['bb:c4', 'bb:c8'], props: { ohms: 220 } }, { type: 'led', t: ['bb:d8', 'bb:d9'], props: { color: 'blue' } }, W('bb:a9', 'bb:tn8', 'black'), W('ard:GND1', 'bb:tn1', 'black')].map((x, i) => ({ id: x.type === 'wire' ? 'W' + (i + 1) : x.type === 'led' ? 'LED1' : 'R1', ...x })) },
+    steps: [
+      { say: 'جهّزت LED أزرق على المنفذ 9 (يدعم PWM — لاحظ علامة ~ جنبه). البوتنشيوميتر «مقسم جهد» بثلاث أرجل.', do: 'ركّب البوتنشيوميتر بدءاً من e14 (يأخذ 14 و15 و16).', focus: 'breadboard', ghost: { type: 'pot', t: ['bb:e14', 'bb:e15', 'bb:e16'] }, check: (c) => placedLike(c, 'pot', ['bb:e14', 'bb:e15', 'bb:e16']) },
+      { say: 'الطرف الأول يأخذ 5V…', do: 'سلك من منفذ 5V في الأردوينو إلى العمود 14.', focus: 'arduino', ghost: W('ard:5V', 'bb:a14', 'red'), check: (c) => placedLike(c, 'wire', ['ard:5V', 'bb:a14']) },
+      { say: '…والطرف الثالث للأرضي.', do: 'سلك من GND (بجانب 5V) إلى العمود 16.', focus: 'arduino', ghost: W('ard:GND2', 'bb:a16', 'black'), check: (c) => placedLike(c, 'wire', ['ard:GND2', 'bb:a16']) },
+      { say: 'الطرف الأوسط (Wiper) يعطي جهد بين 0 و5V حسب المقبض.', do: 'سلك من A0 إلى العمود 15.', focus: 'arduino', ghost: W('ard:A0', 'bb:a15', 'yellow'), check: (c) => placedLike(c, 'wire', ['ard:A0', 'bb:a15']) },
+      { say: 'analogRead يرجع رقم من 0 إلى 1023 (محوّل 10-bit)، لكن analogWrite يقبل من 0 إلى 255 (8-bit). نحتاج نحوّل بين المقياسين…', do: 'تابع الكود — فيه فراغ مهم.', typeCode: { tab: 'ard', code: DIMMER }, check: (c) => c.guide.typed },
+      { say: 'map تحوّل الرقم من مدى لمدى.', do: 'اكتب أقصى قيمة لـ analogWrite مكان ____ ثم ▶ تشغيل.', check: (c) => /map\s*\(\s*value\s*,\s*0\s*,\s*1023\s*,\s*0\s*,\s*255\s*\)/.test(code(c, 'ard')) && c.app.arduinoRT.running, hint: 'PWM في الأونو 8-bit = 2⁸ − 1.' },
+      { say: 'الحين جرّب بيدك!', do: 'اضغط على البوتنشيوميتر وحرّك المقبض وشوف السطوع والقراءات في الشاشة التسلسلية.', focus: 'breadboard', check: (c) => c.track.midBright && c.track.potMoved, hint: 'بأداة «تحديد» اضغط على البوتنشيوميتر الأزرق، وحرّك المؤشر في اللوحة.' },
+    ],
+    outro: 'هذا بالضبط مبدأ مخفّت الإضاءة الذكي: مدخل تناظري ← معالجة ← مخرج PWM.',
   },
   {
-    id: 'ard-blink', level: 'متوسط', mode: 'lab', title: 'الأردوينو: أول برنامج Blink',
-    theory: 'منافذ الأردوينو الرقمية تعطي 5V (HIGH) أو 0V (LOW) وتتحمل حتى 40mA. pinMode تحدد الاتجاه، وdigitalWrite تغيّر الحالة، وdelay تنتظر بالمللي ثانية.',
-    steps: ['وصّل منفذ D13 بمقاومة 220Ω ثم LED ثم GND.', 'افتح محرر الأردوينو وحمّل مثال «وميض LED».', 'اضغط ▶ تشغيل وراقب الـLED (والـLED الصغير L على اللوحة).'],
-    example: 'arduinoBlink', code: 'blink',
-    check: (ctx) => ctx.app.arduinoRT.running && Object.entries(ctx.track.toggles).some(([id, n]) => n >= 4 && ctx.track.by[id] === 'ard'),
+    id: 'pi-blink', emoji: '🟩', level: 'متوسط', mode: 'lab', minutes: 8,
+    title: 'الراسبيري باي: GPIO ببايثون',
+    goal: 'تفرّق بين رقم الدبوس وترقيم BCM، وتبرمج GPIO ببايثون حقيقي.',
+    parts: [{ type: 'resistor', props: { ohms: 330 }, count: 1 }, { type: 'led', props: { color: 'red' }, count: 1 }],
+    setup: { components: [] },
+    steps: [
+      { say: 'الراسبيري كمبيوتر كامل، ومنافذه تشتغل على 3.3V فقط ⚠ وتتحمل ~16mA. الدبوس الفيزيائي 11 اسمه GPIO17.', do: 'سلك من الدبوس 11 في الراسبيري إلى العمود 25 (فوق).', focus: 'pi', ghost: W('pi:11', 'bb:a25', 'yellow'), check: (c) => placedLike(c, 'wire', ['pi:11', 'bb:a25']), hint: 'الدبابيس الفردية (1، 3، 5…) في الصف الداخلي. مرّر فوقها لتعرف الاسم.' },
+      { say: 'مقاومة 330Ω مناسبة لـ3.3V.', do: 'ركّب المقاومة من العمود 25 إلى العمود 21.', focus: 'breadboard', ghost: { type: 'resistor', t: ['bb:c25', 'bb:c21'], props: { ohms: 330 } }, check: (c) => placedLike(c, 'resistor', ['bb:c25', 'bb:c21']) },
+      { say: 'انتبه: التيار جاي من اليمين هالمرة.', do: 'الـLED: الموجب في العمود 21، والسالب في العمود 20.', focus: 'breadboard', ghost: { type: 'led', t: ['bb:d21', 'bb:d20'], props: { color: 'red' } }, check: (c) => placedLike(c, 'led', ['bb:d21', 'bb:d20']) },
+      { say: 'الدبوس 9 أرضي (GND).', do: 'سلك من الدبوس 9 إلى خط السالب العلوي.', focus: 'pi', ghost: W('pi:9', 'bb:tn28', 'black'), check: (c) => placedLike(c, 'wire', ['pi:9', 'bb:tn28']) },
+      { say: 'وأخيراً الـLED للأرضي.', do: 'سلك من العمود 20 إلى خط السالب العلوي.', focus: 'breadboard', ghost: W('bb:a20', 'bb:tn19', 'black'), check: (c) => placedLike(c, 'wire', ['bb:a20', 'bb:tn19']) },
+      { say: 'الحين بايثون… أكتب لك الكود بمكتبة gpiozero.', do: 'تابع الكود — فيه فراغ __ لرقم المنفذ.', typeCode: { tab: 'pi', code: PI_BLINK }, check: (c) => c.guide.typed },
+      { say: 'gpiozero تستخدم ترقيم BCM (اسم GPIO) مو رقم الدبوس الفيزيائي.', do: 'اكتب الرقم الصحيح مكان __ ثم ▶ تشغيل.', check: (c) => /LED\s*\(\s*17\s*\)/.test(code(c, 'pi')) && c.app.piRT.running && c.track.toggles > 1, hint: 'الدبوس 11 = GPIO17.', wrongCode: (c) => /LED\s*\(\s*11\s*\)/.test(code(c, 'pi')) && c.app.piRT.running ? 'كتبت 11 (رقم الدبوس) — gpiozero يبغى رقم BCM. الدبوس 11 اسمه GPIO17.' : null },
+    ],
+    outro: 'تقدر الحين تتحكم بالعالم الحقيقي من بايثون. الفرق المهم بين الأردوينو والراسبيري: 5V مقابل 3.3V.',
   },
   {
-    id: 'ard-pwm', level: 'متوسط', mode: 'lab', title: 'PWM: التحكم في السطوع',
-    theory: 'الأردوينو ما يعطي جهداً متغيراً حقيقياً؛ يشغّل ويطفي المنفذ بسرعة (PWM). analogWrite(pin, 0–255) يحدد نسبة التشغيل. فقط المنافذ ~3 ~5 ~6 ~9 ~10 ~11 تدعمه.',
-    steps: ['وصّل LED مع مقاومة على المنفذ 9.', 'حمّل مثال «تلاشي الإضاءة PWM».', 'شغّل الكود وراقب السطوع يتدرج.'],
-    code: 'fade',
-    check: (ctx) => ctx.app.arduinoRT.running && ctx.track.midBright,
+    id: 'solder-basics', emoji: '🔥', level: 'مبتدئ', mode: 'solder', minutes: 6,
+    title: 'اللحام: نقطة مثالية «بركان لامع»',
+    goal: 'تتعلم التسلسل الصحيح: حرارة ← تنظيف ← تسخين ← قصدير ← تبريد.',
+    parts: [],
+    steps: [
+      { say: 'هذي محطة لحام حقيقية. للقصدير بالرصاص 60/40 الحرارة المثالية 320–360°C.', do: 'اضبط حرارة الكاوية بين 320 و 360°C من لوحة المحطة.', check: (c) => c.app.solder.setTemp >= 320 && c.app.solder.setTemp <= 360 },
+      { say: 'انتظر الكاوية لين توصل الحرارة — راقب شاشة المحطة.', do: 'انتظر حتى تتجاوز حرارة الرأس 300°C.', check: (c) => c.app.solder.tipTemp > 300 },
+      { say: 'الرأس المتأكسد ما ينقل الحرارة. المحترفين ينظفونه قبل كل نقطة.', do: 'اضغط «نظّف الرأس» 🧽.', check: (c) => c.app.solder.cleanCount > 0 },
+      { say: 'السر: سخّن الوسادة النحاسية والساق معاً، مو القصدير.', do: 'اضغط مطولاً على الوسادة المضيئة (R1-1) واستمر لين تسخن.', solderPad: 0, check: (c) => c.app.solder.joints[0].temp > 230, hint: 'ثبّت الضغط على الوسادة المضيئة 1–2 ثانية.' },
+      { say: 'الحين أدخل القصدير على الوسادة وأنت لا تزال ماسك الكاوية.', do: 'وأنت ضاغط على الوسادة، اضغط «قصدير» (أو مسطرة المسافة) ثانية تقريباً.', solderPad: 0, check: (c) => c.app.solder.joints[0].solder > 0.75 },
+      { say: 'ارفع القصدير ثم الكاوية، ولا تحرك القطعة وهي تبرد.', do: 'اترك وانتظر النقطة تبرد وتتقيّم.', solderPad: 0, check: (c) => c.app.solder.joints[0].score != null },
+      { say: 'شوف شكلها وتقييمها في القائمة. الحين دورك بدون مساعدة!', do: 'الحم النقطة R1-2 واحصل على 80 أو أكثر.', solderPad: 1, check: (c) => (c.app.solder.joints[1].score || 0) >= 80, hint: 'نفس التسلسل: سخّن 1–2 ثانية ← قصدير ثانية ونص ← ارفع.' },
+    ],
+    outro: 'أتقنت التسلسل الذهبي للحام. النقطة الممتازة لامعة، مقعّرة، وتغطي الوسادة كاملة.',
   },
   {
-    id: 'ard-button', level: 'متوسط', mode: 'lab', title: 'قراءة زر بالأردوينو (INPUT_PULLUP)',
-    theory: 'المدخل غير الموصول «عائم» ويقرأ قيم عشوائية. INPUT_PULLUP يفعّل مقاومة داخلية 35kΩ للـ5V، فيقرأ HIGH وقت الراحة وLOW وقت الضغط (الزر بين المنفذ والـGND).',
-    steps: ['حمّل مثال الدائرة «أردوينو: زر و LED».', 'حمّل الكود «زر يتحكم في LED» وشغّله.', 'اضغط الزر وتأكد أن الـLED يستجيب.', 'جرّب تغيير INPUT_PULLUP إلى INPUT ولاحظ مشكلة التعويم!'],
-    example: 'arduinoButton', code: 'button',
-    check: (ctx) => ctx.app.arduinoRT.running && /digitalRead/.test(ctx.app.getCode('ard')) && Object.values(ctx.track.btn).some((b) => b.onP && b.offR && b.ard),
-  },
-  {
-    id: 'ard-pot', level: 'متوسط', mode: 'lab', title: 'المدخل التناظري: البوتنشيوميتر',
-    theory: 'البوتنشيوميتر مقسم جهد: الطرفان على 5V و GND، والطرف الأوسط يعطي جهداً بينهما. analogRead يحوّل 0–5V إلى 0–1023 (محول 10-bit).',
-    steps: ['وصّل الطرفين بـ5V و GND والأوسط بـA0.', 'حمّل مثال «قراءة البوتنشيوميتر» وشغّله.', 'حرّك المقبض من لوحة الخصائص وراقب «الشاشة التسلسلية».'],
-    example: 'arduinoPot', code: 'pot',
-    check: (ctx) => ctx.app.arduinoRT.running && /analogRead/.test(ctx.app.getCode('ard')) && ctx.app.serialLines() > 3 && ctx.lab.components.some((c) => c.type === 'pot' && hasWireBetween(ctx, ctx.lab.netOf(c.t[1]), 'ard:A')),
-  },
-  {
-    id: 'ldr', level: 'متقدم', mode: 'lab', title: 'إنارة ليلية ذكية بحساس الضوء',
-    theory: 'مقاومة الـLDR تنخفض مع زيادة الضوء. مع مقاومة ثابتة 10kΩ نكوّن مقسم جهد يقرأه A0. القرار في الكود: إذا القراءة أقل من حد معين → شغّل الإضاءة.',
-    steps: ['ركّب LDR بين 5V و A0، ومقاومة 10kΩ بين A0 و GND.', 'حمّل مثال «حساس الضوء» وشغّله مع LED على D13.', 'غيّر الإضاءة المحيطة من لوحة خصائص الـLDR: ظلام → الـLED يضيء، إضاءة → ينطفئ.'],
-    code: 'ldr',
-    check: (ctx) => ctx.app.arduinoRT.running && ctx.track.ldrDark && ctx.track.ldrBright,
-  },
-  {
-    id: 'traffic', level: 'متقدم', mode: 'lab', title: 'تحدي: إشارة مرور كاملة',
-    theory: 'تنظيم البرنامج في دوال (مثل setLights) يجعل الكود أوضح. كل LED يحتاج مقاومته ومنفذه.',
-    steps: ['ركّب 3 LEDs (أحمر، أصفر، أخضر) على المنافذ 12، 11، 10 مع مقاومات.', 'اكتب كود التسلسل: أحمر ← أخضر ← أصفر ← أحمر.', 'شغّل وتأكد أن كل لون أضاء.'],
-    example: 'traffic', code: 'traffic',
-    check: (ctx) => ctx.app.arduinoRT.running && ['red', 'yellow', 'green'].every((c) => ctx.track.colors.has(c)),
-  },
-  {
-    id: 'pi-blink', level: 'متوسط', mode: 'lab', title: 'الراسبيري باي: GPIO مع بايثون',
-    theory: 'منافذ الراسبيري تعمل على 3.3V وتتحمل ~16mA فقط لكل منفذ. انتبه: ترقيم BCM (GPIO17) يختلف عن رقم الدبوس الفعلي (11). مكتبة gpiozero هي الأسهل.',
-    steps: ['وصّل الدبوس 11 (GPIO17) بمقاومة 330Ω ثم LED ثم GND (الدبوس 9).', 'افتح تبويب «راسبيري باي» وحمّل مثال «وميض LED بـ gpiozero».', 'شغّل (أول مرة يحمّل بايثون في المتصفح).'],
-    example: 'piBlink', piCode: 'blink',
-    check: (ctx) => ctx.app.piRT.running && Object.entries(ctx.track.toggles).some(([id, n]) => n >= 4 && ctx.track.by[id] === 'pi'),
-  },
-  {
-    id: 'pi-button', level: 'متقدم', mode: 'lab', title: 'الراسبيري: أحداث الزر (when_pressed)',
-    theory: 'بدلاً من الاستعلام المتكرر، gpiozero يسمح بربط دالة تُستدعى عند الضغط. Button يفعّل مقاومة السحب الداخلية تلقائياً.',
-    steps: ['حمّل الدائرة «راسبيري: زر و LED».', 'حمّل الكود «زر + LED» وشغّله.', 'اضغط الزر وراقب الـLED والطرفية.'],
-    example: 'piButton', piCode: 'button',
-    check: (ctx) => ctx.app.piRT.running && Object.values(ctx.track.btn).some((b) => b.onP && b.offR && b.pi),
-  },
-  {
-    id: 'pi-volt', level: 'متقدم', mode: 'lab', title: 'خطر 5V على الراسبيري',
-    theory: 'منطق الراسبيري 3.3V. توصيل 5V (مثلاً من حساس أو من الأردوينو) مباشرة على GPIO يتلف المعالج. الحل: مقسم جهد أو محوّل مستوى (Level Shifter).',
-    steps: ['شغّل كود يجعل GPIO17 = HIGH.', 'بالملتيميتر: الأحمر على الدبوس 11 والأسود على GND (الدبوس 9) — لازم تقرأ ~3.3V.', 'اسأل المساعد: كيف أوصل حساس 5V بالراسبيري بأمان؟'],
-    check: (ctx) => { const r = ctx.lab.meterReading(); return r && r.v != null && /GPIO/.test(r.red) && /GND/.test(r.black || '') && r.v > 3.0 && r.v < 3.4; },
-  },
-  {
-    id: 'solder-1', level: 'مبتدئ', mode: 'solder', title: 'اللحام: أول 4 نقاط ممتازة',
-    theory: 'القاعدة الذهبية: سخّن الوسادة والساق معاً 1–2 ثانية، ثم أدخل القصدير على الوسادة (لا على الرأس)، أبعد القصدير ثم الكاوية. النتيجة المثالية: مخروط لامع مقعر مثل «البركان».',
-    steps: ['اضبط الحرارة 330–360°C للقصدير بالرصاص.', 'اضغط مطولاً على وسادة لتسخينها، وبعد ثانية اضغط «قصدير» مطولاً (أو مفتاح المسافة).', 'كرر على 4 نقاط واحصل على 80+ في كل منها.'],
-    check: (ctx) => ctx.app.solder.joints.filter((j) => (j.score || 0) >= 80).length >= 4,
-  },
-  {
-    id: 'solder-2', level: 'متقدم', mode: 'solder', title: 'اللحام الاحترافي: اللوحة كاملة بدون جسور',
-    theory: 'نقاط الهيدر J1 متقاربة (2.54mm) — زيادة القصدير تسبب جسراً (قصر). نظّف الرأس بانتظام، والقصدير الخالي من الرصاص يحتاج حرارة أعلى.',
-    steps: ['الحم كل النقاط العشر.', 'لا جسور، ولا لحام بارد.', 'متوسط الدرجات 85+.'],
-    check: (ctx) => { const s = ctx.app.solder.summary(); return s.done === s.total && s.average >= 85 && !ctx.app.solder.joints.some((j) => j.bridged); },
+    id: 'traffic', emoji: '🚦', level: 'متقدم', mode: 'lab', minutes: 15, challenge: true,
+    title: 'تحدّي: إشارة مرور كاملة',
+    goal: 'بدون أشباح ولا عرض — تبني وتبرمج إشارة مرور من الصفر.',
+    parts: [{ type: 'led', props: { color: 'red' }, count: 1 }, { type: 'led', props: { color: 'yellow' }, count: 1 }, { type: 'led', props: { color: 'green' }, count: 1 }, { type: 'resistor', props: { ohms: 220 }, count: 3 }],
+    setup: { components: [] },
+    steps: [
+      { say: 'هذا تحدّي حر 🏆 القطع في الصينية، والمحرر فاضي لك.', do: 'وصّل 3 LEDs على المنافذ 12 و11 و10 (كل واحد بمقاومة) واكتب كود يشغّل: أحمر ← أخضر ← أصفر.', check: (c) => c.app.arduinoRT.running && ['red', 'yellow', 'green'].every((x) => c.track.colors.has(x)), hint: 'اكتب دالة setLights(r, y, g) تسهّل عليك. واسأل ومضة إذا علقت.' },
+    ],
+    outro: 'بنيت نظام تحكم كامل من الصفر. 🚦 هذا نفس منطق إشارات المرور الحقيقية (لكن مع حساسات).',
   },
 ];
 
+// ———————————————————————————— متتبّع السلوك
 export function newTracker() {
-  return { toggles: {}, last: {}, by: {}, btn: {}, burnedLed: false, midBright: false, colors: new Set(), ldrDark: false, ldrBright: false };
+  return { toggles: 0, last: {}, btn: {}, burnedLed: false, midBright: false, colors: new Set(), potMoved: false, potStart: null };
 }
-
-/** يُستدعى بعد كل محاكاة لتحديث سجل السلوك */
 export function track(tr, app, res) {
   const lab = app.lab;
   const ard = app.arduinoRT.running, pi = app.piRT.running;
-  const pressed = lab.components.filter((c) => c.type === 'button' && c.props.pressed);
-  const anyBtn = lab.components.some((c) => c.type === 'button');
+  const pressed = lab.components.some((c) => c.type === 'button' && c.props.pressed);
   for (const c of lab.components) {
+    if (c.type === 'pot') { if (tr.potStart == null) tr.potStart = c.props.pos; else if (Math.abs(c.props.pos - tr.potStart) > 0.15) tr.potMoved = true; }
     if (c.type !== 'led') continue;
     if (c.burned) { tr.burnedLed = true; continue; }
     const st = res.comp[c.id]; if (!st) continue;
     const on = st.active;
-    if (tr.last[c.id] !== undefined && tr.last[c.id] !== on && (ard || pi)) { tr.toggles[c.id] = (tr.toggles[c.id] || 0) + 1; tr.by[c.id] = ard ? 'ard' : 'pi'; }
+    if (tr.last[c.id] !== undefined && tr.last[c.id] !== on && (ard || pi)) tr.toggles++;
     tr.last[c.id] = on;
-    if (on && st.brightness > 0.12 && st.brightness < 0.8 && app.lab.srcList?.some((s) => s.duty)) tr.midBright = true;
+    if (on && st.brightness > 0.1 && st.brightness < 0.85 && lab.srcList?.some((s) => s.duty)) tr.midBright = true;
     if (on && (ard || pi)) tr.colors.add(c.props.color);
-    if (anyBtn) {
-      const b = (tr.btn[c.id] ||= {});
-      if (pressed.length && on) { b.onP = true; b.ard ||= ard; b.pi ||= pi; }
-      if (!pressed.length && !on && b.onP) { b.offR = true; }
-    }
-    if (lab.components.some((k) => k.type === 'ldr') && ard) {
-      if (lab.light < 0.3 && on) tr.ldrDark = true;
-      if (lab.light > 0.7 && !on && tr.ldrDark) tr.ldrBright = true;
-    }
+    const b = (tr.btn[c.id] ||= {});
+    if (pressed && on) { b.onP = true; b.ard ||= ard; b.pi ||= pi; }
+    if (!pressed && !on && b.onP) b.offR = true;
   }
 }
 

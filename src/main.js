@@ -1,16 +1,21 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { EditorView, basicSetup } from 'codemirror';
 import { keymap } from '@codemirror/view';
 import { cpp } from '@codemirror/lang-cpp';
 import { python } from '@codemirror/lang-python';
 import { oneDark } from '@codemirror/theme-one-dark';
-import { Lab, EXAMPLES, ARD_POS, PI_POS } from './lab.js';
+import { Lab, EXAMPLES, ARD_POS, PI_POS, BAT_POS, DMM_POS, TRAY_POS } from './lab.js';
+import { Guide } from './guide.js';
 import { ArduinoRuntime, ARDUINO_EXAMPLES } from './arduino.js';
 import { PiRuntime, PI_EXAMPLES } from './pi.js';
 import { SolderBench, SOLDERS } from './solder.js';
-import { LESSONS, newTracker, track, ledResistor } from './lessons.js';
+import { LESSONS, ledResistor } from './lessons.js';
 import { LED_COLORS, formatI, formatOhms, COMP_NAMES } from './sim.js';
 import { resistorBands, BAND_NAMES, WIRE_COLORS, WIRE_COLOR_NAMES } from './models.js';
 import './style.css';
@@ -34,28 +39,34 @@ renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFShadowMap;
 
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(0x0d1117);
-scene.fog = new THREE.Fog(0x0d1117, 160, 320);
+const skyTex = (() => { const c = document.createElement('canvas'); c.width = 16; c.height = 512; const g = c.getContext('2d'); const gr = g.createLinearGradient(0, 0, 0, 512); gr.addColorStop(0, '#bfe3ff'); gr.addColorStop(0.55, '#fff1d6'); gr.addColorStop(1, '#ffd9a8'); g.fillStyle = gr; g.fillRect(0, 0, 16, 512); const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t; })();
+scene.background = skyTex;
 const pmrem = new THREE.PMREMGenerator(renderer);
 const envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
 scene.environment = envTex;
 scene.add(new THREE.HemisphereLight(0xdfe9ff, 0x2a2418, 0.55));
 const sun = new THREE.DirectionalLight(0xfff3e0, 2.0);
-sun.position.set(30, 70, 40); sun.castShadow = true;
+sun.position.set(34, 80, 46); sun.castShadow = true;
 sun.shadow.mapSize.set(2048, 2048);
-Object.assign(sun.shadow.camera, { left: -70, right: 70, top: 50, bottom: -50, near: 10, far: 200 });
+Object.assign(sun.shadow.camera, { left: -80, right: 80, top: 60, bottom: -60, near: 10, far: 220 });
 sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.02;
 scene.add(sun);
 const fill = new THREE.DirectionalLight(0x9bbcff, 0.5); fill.position.set(-40, 30, -30); scene.add(fill);
 
 const camera = new THREE.PerspectiveCamera(42, 1, 0.5, 600);
-camera.position.set(0, 62, 72);
+camera.position.set(0, 70, 86);
 const controls = new OrbitControls(camera, canvas);
-controls.target.set(0, 0, 4);
+controls.target.set(0, 0, 8);
 controls.enableDamping = true; controls.dampingFactor = 0.08;
-controls.maxPolarAngle = Math.PI * 0.47; controls.minDistance = 10; controls.maxDistance = 190;
+controls.maxPolarAngle = Math.PI * 0.46; controls.minDistance = 10; controls.maxDistance = 200;
 controls.screenSpacePanning = true;
 
+const composer = new EffectComposer(renderer);
+const renderPass = new RenderPass(scene, camera);
+composer.addPass(renderPass);
+const bloom = new UnrealBloomPass(new THREE.Vector2(512, 512), 0.9, 0.5, 2.6);
+composer.addPass(bloom);
+composer.addPass(new OutputPass());
 const app = { scene, camera, renderer, controls, mode: 'lab' };
 window.__app = app;
 
@@ -66,7 +77,7 @@ let serialTx = 0;
 app.arduinoRT = new ArduinoRuntime({
   onPins: () => { lab.dirty = true; },
   readPin: (p) => lab.readArduinoPin(p),
-  serial: (t) => { appendOut('ard', t); lab.ard.userData.ledTX.emissiveIntensity = 2.5; serialTx++; },
+  serial: (t) => { appendOut('ard', t); lab.ard.userData.ledTX.emissiveIntensity = 6; serialTx++; },
   onError: (e) => showErrors('ard', e),
   onState: (r) => { setDot('ard', r); lab._floatWarned = false; if (r) clearErrors('ard'); lab.log({ type: r ? 'arduino-start' : 'arduino-stop' }); },
   warn: (m) => toast(m, 'warn'),
@@ -112,6 +123,17 @@ function noise(dur = 0.4, freq = 3000, vol = 0.12) {
   const g = ctx.createGain(); g.gain.value = vol;
   src.connect(f).connect(g).connect(ctx.destination); src.start();
 }
+function tone(freqs, dur = 0.12, type = 'sine', vol = 0.12) {
+  const ctx = ensureAudio(); if (!ctx) return;
+  freqs.forEach((f, i) => {
+    const o = ctx.createOscillator(), g = ctx.createGain(); o.type = type; o.frequency.value = f;
+    const t0 = ctx.currentTime + i * dur * 0.8;
+    g.gain.setValueAtTime(0, t0); g.gain.linearRampToValueAtTime(vol, t0 + 0.01); g.gain.exponentialRampToValueAtTime(0.001, t0 + dur);
+    o.connect(g).connect(ctx.destination); o.start(t0); o.stop(t0 + dur + 0.05);
+  });
+}
+app.sfx = (k) => { if (k === 'ding') tone([880, 1320], 0.16); else if (k === 'win') tone([523, 659, 784, 1047], 0.18, 'triangle', 0.14); else if (k === 'pop') tone([600], 0.06, 'square', 0.04); };
+lab.on('added', () => app.sfx('pop'));
 lab.on('buzz', setBuzz);
 lab.on('burn', () => noise(0.5, 900, 0.25));
 solder.on('sound', (s) => (s === 'sizzle' ? noise(0.5, 5000, 0.12) : noise(0.15, 600, 0.3)));
@@ -149,22 +171,25 @@ function renderHint(step) {
   const h = $('#hint'); const t = lab.tool;
   if (t === 'select') { h.innerHTML = ''; return; }
   let extra = '';
-  if (t === 'resistor') extra = `<select id="hOhms">${ohmOptions(lab.defaults.ohms)}</select>`;
-  if (t === 'led') extra = `<select id="hColor">${colorOptions(lab.defaults.color)}</select>`;
+  if (lab.toolKey && lab.inventory) extra = `<span class="hint-part">🧺 ${esc(Object.entries(lab.toolProps).map(([k, v]) => k === 'ohms' ? formatOhms(v) : LED_COLORS[v]?.name || v).join(' '))}</span>`;
+  else if (lab.toolKey) extra = '';
+  else if (t === 'resistor') extra = `<select id="hOhms">${ohmOptions(lab.defaults.ohms)}</select>`;
+  else if (t === 'led') extra = `<select id="hColor">${colorOptions(lab.defaults.color)}</select>`;
   h.innerHTML = `<span>${step === 2 ? '✅ الآن انقر النقطة الثانية' : esc(TOOL_HINTS[t])}</span>${extra}<button class="sm ghost" id="hCancel">إلغاء</button>`;
   $('#hOhms')?.addEventListener('change', (e) => (lab.defaults.ohms = +e.target.value));
   $('#hColor')?.addEventListener('change', (e) => (lab.defaults.color = e.target.value));
   $('#hCancel').onclick = () => setTool('select');
 }
-function setTool(t) {
-  lab.setTool(t);
+function setTool(t) { lab.setTool(t); }
+lab.on('tool', (t) => {
   $$('#palette button').forEach((b) => b.classList.toggle('active', b.dataset.tool === t));
   renderHint();
-  $('#dmm').classList.toggle('hidden', t !== 'meter');
+  $('#dmm').classList.toggle('hidden', t !== 'meter' || app.mode !== 'lab');
   canvas.style.cursor = t === 'select' ? 'default' : 'crosshair';
-}
+});
 $$('#palette button').forEach((b) => (b.onclick = () => { ensureAudio(); setTool(b.dataset.tool); }));
 lab.on('hint', (s) => renderHint(s));
+lab.on('trayPick', () => renderHint());
 lab.on('meter', (r) => {
   if (!r) { $('#dmmVal').textContent = '-.--'; $('#dmmRed').textContent = 'انقر نقطة للمجس الأحمر'; $('#dmmBlack').textContent = 'ثم نقطة للمجس الأسود'; return; }
   $('#dmmRed').textContent = r.red; $('#dmmBlack').textContent = r.black || 'انقر نقطة للمجس الأسود';
@@ -331,12 +356,16 @@ window.addEventListener('keyup', (e) => { if (app.mode === 'solder' && (e.code =
 
 // ———————————————————————————— الكاميرا
 const VIEWS = {
-  overview: { p: [0, 62, 72], t: [0, 0, 4] },
-  breadboard: { p: [0, 30, 31], t: [0, 0, 1] },
+  overview: { p: [0, 70, 86], t: [0, 0, 8] },
+  breadboard: { p: [0, 34, 36], t: [0, 0, 3] },
+  battery: { p: [-24, 36, 50], t: [-22, 0, 12] },
+  tray: { p: [0, 40, 66], t: [0, 0, 18] },
+  dmm: { p: [30, 44, 62], t: [28, 0, 18] },
   arduino: { p: [ARD_POS.x + 2, 30, 27], t: [ARD_POS.x, 0, -1] },
   pi: { p: [PI_POS.x - 2, 30, 26], t: [PI_POS.x, 0, -4] },
 };
 let tween = null;
+app.goView = (n) => goView(n);
 function goView(name) {
   const v = VIEWS[name]; if (!v) return;
   tween = { t: 0, p0: camera.position.clone(), t0: controls.target.clone(), p1: new THREE.Vector3(...v.p), t1: new THREE.Vector3(...v.t) };
@@ -392,6 +421,7 @@ $('#codeExamples').onchange = (e) => {
   if (app.getCode(ctab).trim() && !confirm('استبدال الكود الحالي بالمثال؟')) return;
   setCode(ctab, ex.code);
 };
+app.editors = editors; app.setCode = (k, c) => setCode(k, c); app.openCode = (k) => openCode(k);
 function openCode(k) { $('#code').classList.remove('hidden', 'min'); setCTab(k || ctab); setTimeout(onResize, 30); }
 $('#btnCode').onclick = () => { const c = $('#code'); if (c.classList.contains('hidden')) openCode(); else { c.classList.add('hidden'); } setTimeout(onResize, 30); };
 $('#codeMin').onclick = () => { $('#code').classList.toggle('min'); $('#codeMin').textContent = $('#code').classList.contains('min') ? '▴' : '▾'; setTimeout(onResize, 30); };
@@ -460,6 +490,8 @@ function setMode(m) {
   onResize();
 }
 $$('.modes button').forEach((b) => (b.onclick = () => setMode(b.dataset.mode)));
+app.setMode = (m) => setMode(m);
+app.store = store; app.toast = toast;
 
 // ———————————————————————————— اللحام
 const solderControls = new OrbitControls(solder.camera, canvas);
@@ -504,67 +536,44 @@ solder.on('update', () => {
     const sc = j.score; const cls = sc == null ? '' : sc >= 80 ? 'sc-g' : sc >= 55 ? 'sc-m' : 'sc-b';
     return `<li><span>${j.label}</span><b class="${cls}">${sc == null ? (j.molten ? '🔥' : '—') : sc}</b><span>${j.issues.length ? esc(j.issues[0]) : sc != null ? 'ممتاز: مخروط لامع ✨' : ''}</span></li>`;
   }).join('');
-  checkLesson();
 });
 
-// ———————————————————————————— الدروس
-let tracker = newTracker();
-let activeLesson = store.get('lesson', null);
-const done = new Set(store.get('done', []));
-lab.on('sim', (r) => { track(tracker, app, r); checkLessonSoon(); });
-let lessonT = null;
-function checkLessonSoon() { if (!lessonT) lessonT = setTimeout(() => { lessonT = null; checkLesson(); }, 250); }
-function checkLesson() {
-  const L = LESSONS.find((l) => l.id === activeLesson);
-  if (!L || done.has(L.id) || !lab.result) return;
-  let ok = false;
-  try { ok = L.check({ lab, res: lab.result, app, track: tracker }); } catch (e) { console.warn(e); }
-  if (ok) {
-    done.add(L.id); store.set('done', [...done]);
-    toast(`🎉 أحسنت! أنجزت درس «${L.title}»`, 'success');
-    celebrate();
-    if (!$('#tabLessons').classList.contains('hidden')) renderLessons();
-  }
-}
+// ———————————————————————————— الشاشة الرئيسية ومسار التعلّم
 function celebrate() {
-  const c = document.createElement('canvas'); c.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:70'; c.width = innerWidth; c.height = innerHeight; document.body.appendChild(c);
-  const g = c.getContext('2d'); const P = Array.from({ length: 140 }, () => ({ x: innerWidth / 2, y: innerHeight / 3, vx: (Math.random() - 0.5) * 14, vy: -Math.random() * 12 - 2, c: `hsl(${Math.random() * 360},90%,60%)`, s: 4 + Math.random() * 5 }));
-  let f = 0; const step = () => { g.clearRect(0, 0, c.width, c.height); P.forEach((p) => { p.vy += 0.35; p.x += p.vx; p.y += p.vy; g.fillStyle = p.c; g.fillRect(p.x, p.y, p.s, p.s * 0.6); }); if (++f < 120) requestAnimationFrame(step); else c.remove(); }; step();
+  const c = document.createElement('canvas'); c.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:90'; c.width = innerWidth; c.height = innerHeight; document.body.appendChild(c);
+  const g = c.getContext('2d'); const cols = ['#ffd23f', '#3ddc97', '#4cc9f0', '#ff6b9a', '#9b5de5', '#ff8c42'];
+  const P = Array.from({ length: 160 }, () => ({ x: innerWidth / 2, y: innerHeight / 3, vx: (Math.random() - 0.5) * 16, vy: -Math.random() * 13 - 3, c: cols[Math.floor(Math.random() * cols.length)], s: 6 + Math.random() * 7, r: Math.random() * 6 }));
+  let f = 0; const step = () => { g.clearRect(0, 0, c.width, c.height); P.forEach((p) => { p.vy += 0.35; p.x += p.vx; p.y += p.vy; p.r += 0.15; g.save(); g.translate(p.x, p.y); g.rotate(p.r); g.fillStyle = p.c; g.strokeStyle = '#1b1b2f'; g.lineWidth = 2; g.fillRect(-p.s / 2, -p.s / 3, p.s, p.s * 0.66); g.strokeRect(-p.s / 2, -p.s / 3, p.s, p.s * 0.66); g.restore(); }); if (++f < 140) requestAnimationFrame(step); else c.remove(); }; step();
 }
-function renderLessons(detailId) {
-  const box = $('#tabLessons');
-  const id = detailId === undefined ? box.dataset.detail || null : detailId;
-  box.dataset.detail = id || '';
-  if (id) {
-    const L = LESSONS.find((l) => l.id === id);
-    const isDone = done.has(L.id);
-    box.innerHTML = `<button class="ghost sm" id="lBack">→ كل الدروس</button>
-      <div class="ldetail"><h3>${esc(L.title)}</h3><small style="color:var(--mut)">${L.level} • ${L.mode === 'solder' ? 'محطة اللحام' : 'المختبر'}</small>
-      <p class="theory">📘 ${esc(L.theory)}</p><b>الخطوات:</b><ol>${L.steps.map((s) => `<li>${esc(s)}</li>`).join('')}</ol>
-      <div class="status ${isDone ? 'done' : 'pending'}">${isDone ? '✅ أنجزت هذا الدرس' : activeLesson === L.id ? '⏳ جاري التحقق تلقائياً من عملك…' : 'اضغط «ابدأ الدرس» ليتم التحقق تلقائياً'}</div>
-      <div class="btns">${activeLesson !== L.id || isDone ? `<button class="accent" id="lStart">${isDone ? '🔁 أعد الدرس' : '▶ ابدأ الدرس'}</button>` : ''}
-      ${L.example ? '<button id="lEx">⚡ حمّل دائرة المثال</button>' : ''}${L.code || L.piCode ? '<button id="lCode">💻 حمّل الكود</button>' : ''}
-      <button id="lHint">✨ ساعدني</button></div></div>`;
-    $('#lBack').onclick = () => renderLessons(null);
-    $('#lStart') && ($('#lStart').onclick = () => { activeLesson = L.id; store.set('lesson', L.id); done.delete(L.id); tracker = newTracker(); setMode(L.mode); renderLessons(L.id); checkLesson(); if (innerWidth < 860) closeSide(); });
-    $('#lEx') && ($('#lEx').onclick = () => { loadExample(L.example); });
-    $('#lCode') && ($('#lCode').onclick = () => { if (L.code) setCode('ard', ARDUINO_EXAMPLES[L.code].code); if (L.piCode) setCode('pi', PI_EXAMPLES[L.piCode].code); openCode(L.code ? 'ard' : 'pi'); });
-    $('#lHint').onclick = () => askAI(`أنا في درس «${L.title}». شوف عملي الحالي وقل لي وين وصلت، وش الخطوة التالية، وإذا فيه خطأ وضّحه — بدون ما تحل كل شيء عني.`);
-    return;
-  }
-  const levels = ['مبتدئ', 'متوسط', 'متقدم'];
-  const pct = Math.round((done.size / LESSONS.length) * 100);
-  box.innerHTML = `<div style="font-size:13px;color:var(--mut)">تقدّمك: ${done.size} من ${LESSONS.length} دروس</div><div class="progress"><i style="width:${pct}%"></i></div>` +
-    levels.map((lv) => `<div class="lv">${lv}</div>` + LESSONS.filter((l) => l.level === lv).map((l) => `<div class="lesson ${done.has(l.id) ? 'done' : ''} ${activeLesson === l.id ? 'active' : ''}" data-l="${l.id}"><span class="st">${done.has(l.id) ? '✓' : l.mode === 'solder' ? '🔥' : '•'}</span><div>${esc(l.title)}<small>${l.mode === 'solder' ? 'لحام' : l.code ? 'أردوينو' : l.piCode ? 'راسبيري' : 'دوائر'}</small></div></div>`).join('')).join('');
-  box.querySelectorAll('[data-l]').forEach((d) => (d.onclick = () => renderLessons(d.dataset.l)));
+app.celebrate = celebrate;
+const guide = new Guide(app);
+app.guide = guide;
+function renderHome() {
+  const prog = store.get('progress', {});
+  const total = LESSONS.length, doneN = LESSONS.filter((l) => prog[l.id]).length;
+  const stars = Object.values(prog).reduce((a, b) => a + b, 0);
+  $('#homeStats').innerHTML = `<span>⭐ ${stars}</span><span>✅ ${doneN}/${total}</span>`;
+  $('#path').innerHTML = LESSONS.map((l, i) => {
+    const st = prog[l.id] || 0;
+    const next = !st && LESSONS.slice(0, i).every((x) => prog[x.id]);
+    return `<button class="node ${st ? 'done' : ''} ${next ? 'next' : ''} ${l.challenge ? 'challenge' : ''}" data-l="${l.id}" style="--i:${i}">
+      <span class="nb">${l.emoji}</span><span class="nt"><b>${l.title}</b><small>${l.level} • ${l.minutes} د ${l.mode === 'solder' ? '• لحام' : ''}</small></span>
+      <span class="ns">${[1, 2, 3].map((k) => `<i class="${k <= st ? 'on' : ''}">★</i>`).join('')}</span>${next ? '<span class="go">ابدأ ←</span>' : ''}</button>`;
+  }).join('');
+  $$('#path [data-l]').forEach((b) => (b.onclick = () => guide.open(b.dataset.l)));
 }
+app.showHome = () => { renderHome(); $('#home').classList.remove('hidden'); };
+app.hideHome = () => $('#home').classList.add('hidden');
+$('#hLab').onclick = () => { app.hideHome(); setMode('lab'); };
+$('#hSolder').onclick = () => { app.hideHome(); setMode('solder'); };
+$('#hLearn').onclick = () => { const prog = store.get('progress', {}); const n = LESSONS.find((l) => !prog[l.id]) || LESSONS[0]; guide.open(n.id); };
+$('#btnHome').onclick = () => { if (guide.lesson && !confirm('تطلع من الدرس الحالي؟')) return; if (guide.lesson) guide.cleanup(); app.showHome(); };
 
 // ———————————————————————————— اللوحة الجانبية
 function openSide(tab) {
   $('#side').classList.remove('hidden');
   $$('[data-stab]').forEach((b) => b.classList.toggle('active', b.dataset.stab === tab));
-  $('#tabAi').classList.toggle('hidden', tab !== 'ai'); $('#tabLessons').classList.toggle('hidden', tab !== 'lessons'); $('#tabTools').classList.toggle('hidden', tab !== 'tools');
-  if (tab === 'lessons') renderLessons();
+  $('#tabAi').classList.toggle('hidden', tab !== 'ai'); $('#tabTools').classList.toggle('hidden', tab !== 'tools');
   if (tab === 'tools') calc();
   setTimeout(onResize, 30);
 }
@@ -572,7 +581,7 @@ function closeSide() { $('#side').classList.add('hidden'); setTimeout(onResize, 
 $$('[data-stab]').forEach((b) => (b.onclick = () => openSide(b.dataset.stab)));
 $('#sideClose').onclick = closeSide;
 $('#btnAI').onclick = () => ($('#side').classList.contains('hidden') || $('#tabAi').classList.contains('hidden') ? openSide('ai') : closeSide());
-$('#btnLessons').onclick = () => ($('#side').classList.contains('hidden') || $('#tabLessons').classList.contains('hidden') ? openSide('lessons') : closeSide());
+$('#btnLessons').onclick = () => app.showHome();
 
 // ———————————————————————————— الحاسبات
 $('#calcC').innerHTML = colorOptions('red');
@@ -628,8 +637,8 @@ function numbered(code) { return code.split('\n').map((l, i) => `${String(i + 1)
 function buildContext() {
   const parts = [];
   parts.push(`الوضع الحالي للمستخدم: ${app.mode === 'lab' ? 'المختبر (البريدبورد والدوائر)' : 'محطة اللحام'}. مستوى المستخدم: يريد شرحاً متقدماً وعملياً.`);
-  const L = LESSONS.find((l) => l.id === activeLesson);
-  if (L) parts.push(`الدرس الحالي: «${L.title}» (${done.has(L.id) ? 'منجز' : 'غير منجز بعد'}). الخطوات: ${L.steps.join(' / ')}`);
+  const L = guide.lesson;
+  if (L) parts.push(`المستخدم داخل درس موجّه: «${L.title}» — الخطوة ${guide.i + 1} من ${L.steps.length}: «${guide.step.do}». (ساعده على هذه الخطوة تحديداً)`);
   parts.push('## الدائرة في المختبر\n' + lab.describe());
   const ard = app.getCode('ard');
   parts.push(`## كود الأردوينو (${app.arduinoRT.running ? 'يعمل الآن' : 'متوقف'})\n${numbered(ard).slice(0, 5000)}`);
@@ -694,6 +703,7 @@ renderChat();
 function onResize() {
   const r = $('#stage').getBoundingClientRect();
   renderer.setSize(r.width, r.height, false);
+  composer.setPixelRatio(Math.min(window.devicePixelRatio, r.width < 600 ? 1.5 : 2)); composer.setSize(r.width, r.height);
   camera.aspect = r.width / r.height; camera.updateProjectionMatrix();
   solder.camera.aspect = r.width / r.height; solder.camera.updateProjectionMatrix();
   if (r.width < 600) { camera.fov = 46; solder.camera.fov = 50; } else { camera.fov = 42; solder.camera.fov = 40; }
@@ -708,8 +718,9 @@ function loop() {
     camera.position.lerpVectors(tween.p0, tween.p1, k); controls.target.lerpVectors(tween.t0, tween.t1, k);
     if (tween.t >= 1) tween = null;
   }
-  if (app.mode === 'lab') { controls.update(); lab.frame(dt, t); renderer.render(scene, camera); }
-  else { solderControls.update(); solder.update(dt); renderer.render(solder.scene, solder.camera); }
+  if (app.mode === 'lab') { controls.update(); lab.frame(dt, t); renderPass.scene = scene; renderPass.camera = camera; }
+  else { solderControls.update(); solder.update(dt); renderPass.scene = solder.scene; renderPass.camera = solder.camera; }
+  composer.render(dt);
   requestAnimationFrame(loop);
 }
 
@@ -723,6 +734,9 @@ lab.history = [];
 onResize();
 loop();
 requestAnimationFrame(() => { $('#loading').style.opacity = 0; setTimeout(() => $('#loading').remove(), 450); });
-if (!store.get('onboarded', false)) $('#onboard').classList.remove('hidden');
-$('#obGo').onclick = () => { $('#onboard').classList.add('hidden'); store.set('onboarded', true); ensureAudio(); };
-if (innerWidth < 600) { camera.position.set(0, 120, 36); controls.target.set(0, 0, 6); VIEWS.overview = { p: [0, 120, 36], t: [0, 0, 6] }; VIEWS.breadboard = { p: [0, 70, 26], t: [0, 0, 2] }; solder.camera.position.set(0, 44, 22); }
+app.showHome();
+if (innerWidth < 600) {
+  camera.position.set(0, 130, 46); controls.target.set(0, 0, 10);
+  Object.assign(VIEWS, { overview: { p: [0, 130, 46], t: [0, 0, 10] }, breadboard: { p: [0, 74, 30], t: [0, 0, 3] }, tray: { p: [0, 80, 50], t: [0, 0, 22] }, battery: { p: [-22, 80, 44], t: [-18, 0, 14] }, dmm: { p: [36, 88, 48], t: [34, 0, 22] }, arduino: { p: [ARD_POS.x + 6, 80, 26], t: [ARD_POS.x + 6, 0, 0] }, pi: { p: [PI_POS.x - 6, 80, 26], t: [PI_POS.x - 6, 0, -2] } });
+  solder.camera.position.set(0, 44, 22);
+}

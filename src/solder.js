@@ -151,7 +151,14 @@ export class SolderBench {
     for (const j of this.joints) { const d = Math.hypot(j.x - this.pointer.x, j.z - this.pointer.z); if (d < bd) { bd = d; best = j; } }
     return best;
   }
+  highlight(i) {
+    if (!this.hl) { this.hl = new THREE.Mesh(new THREE.TorusGeometry(0.85, 0.1, 8, 32), new THREE.MeshBasicMaterial({ color: 0x3ad6ff, transparent: true, opacity: 0.9 })); this.hl.rotation.x = Math.PI / 2; this.scene.add(this.hl); }
+    const j = this.joints[i];
+    this.hl.visible = !!j;
+    if (j) this.hl.position.set(j.x, this.boardTop + 0.12, j.z);
+  }
   clean() {
+    this.cleanCount = (this.cleanCount || 0) + 1;
     this.oxid = Math.max(0, this.oxid - 0.85);
     if (this.tipTemp > 150) this.puff(this.iron.position.clone().add(new THREE.Vector3(0, 0.5, 0)), 6, 0xffffff);
     this.emit('toast', this.tipTemp > 150 ? 'تمّ تنظيف رأس الكاوية بالإسفنجة المبللة — صار لامع ✨' : 'نظّفت الرأس… لكنه بارد، التنظيف أفضل والكاوية ساخنة', 'info');
@@ -226,6 +233,7 @@ export class SolderBench {
     }
     this.updateWire();
     this.drawLCD();
+    if (this.hl?.visible) { const k = 0.5 + 0.5 * Math.sin(performance.now() / 180); this.hl.scale.setScalar(1 + k * 0.25); this.hl.material.opacity = 0.5 + k * 0.5; }
     this._t = (this._t || 0) + dt;
     if (this._t > 0.15) { this._t = 0; this.evaluateAll(); this.emit('update'); }
   }

@@ -167,6 +167,7 @@ export class ArduinoRuntime {
     let tr;
     try { tr = transpileArduino(code); } catch (e) { this.hooks.onError({ type: 'compile', errors: [new CompileError(e.message, 0)] }); return false; }
     this.reset();
+    this.code = code;
     const token = (this.token = {});
     const self = this;
     let lastYield = performance.now();

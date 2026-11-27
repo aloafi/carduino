@@ -6,6 +6,7 @@ import {
 } from './models.js';
 import { simulate, LED_COLORS, formatI, formatOhms, COMP_NAMES, ltr } from './sim.js';
 import { PI_HEADER } from './pi.js';
+import { makeMultimeter, makeTray, makeCutters, makeUsbCable, ghostify, ghostPulse, textSprite, TRAY } from './props.js';
 
 const PREFIX = { resistor: 'R', led: 'LED', button: 'SW', buzzer: 'BZ', pot: 'POT', ldr: 'LDR', wire: 'W' };
 const MAX_SPAN = { resistor: 9, led: 4.2, button: 4.2, buzzer: 5.2, ldr: 4.2 };
@@ -13,6 +14,12 @@ const WIRE_CYCLE = ['red', 'black', 'yellow', 'green', 'blue', 'orange', 'white'
 export const ARD_POS = new THREE.Vector3(-38, 0, -1);
 export const PI_POS = new THREE.Vector3(40, 0, -1);
 export const BAT_POS = new THREE.Vector3(-41, BAT.D / 2, 22);
+export const DMM_POS = new THREE.Vector3(46, 0, 30);
+export const TRAY_POS = new THREE.Vector3(0, 0, 34);
+const FREE_TRAY = [
+  { type: 'resistor', props: { ohms: 220 } }, { type: 'led', props: { color: 'red' } }, { type: 'button', props: {} },
+  { type: 'buzzer', props: {} }, { type: 'pot', props: {} }, { type: 'ldr', props: {} },
+];
 
 export class Lab {
   constructor(app) {
@@ -53,6 +60,12 @@ export class Lab {
     this.pi = makePi(); this.pi.position.copy(PI_POS); this.root.add(this.pi);
     this.bat = makeBattery(); this.bat.rotation.x = -Math.PI / 2;
     this.batHolder = new THREE.Group(); this.batHolder.add(this.bat); this.batHolder.rotation.y = -Math.PI / 2; this.batHolder.position.copy(BAT_POS); this.root.add(this.batHolder);
+    this.dmm = makeMultimeter(); this.dmm.position.copy(DMM_POS); this.dmm.rotation.y = -0.12; this.root.add(this.dmm);
+    this.tray = makeTray(); this.tray.position.copy(TRAY_POS); this.root.add(this.tray);
+    this.trayItems = new THREE.Group(); this.root.add(this.trayItems);
+    const cut = makeCutters(); cut.position.set(-60, 0, 36); cut.rotation.y = 0.7; this.root.add(cut);
+    const usbP = [[-52.4, 3.15, -5.2], [-58.2, 3.15, -5.2], [-62, 2.6, -5.6], [-67, 0.9, -9], [-74, 0.8, -16], [-84, -0.5, -22], [-104, -1, -26]].map((a) => new THREE.Vector3(...a));
+    this.root.add(makeUsbCable(usbP));
     this.root.updateMatrixWorld(true);
 
     const T = (id, net, pos, owner, label) => this.terminals.set(id, { id, net, pos, owner, label });
@@ -87,8 +100,11 @@ export class Lab {
     this.preview = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]), new THREE.LineDashedMaterial({ color: 0xffc23a, dashSize: 0.6, gapSize: 0.4 }));
     this.preview.visible = false; this.root.add(this.preview);
     this.selBox = new THREE.BoxHelper(undefined, 0xffd84a); this.selBox.visible = false; this.root.add(this.selBox);
-    const probe = (c) => { const m = new THREE.Mesh(new THREE.ConeGeometry(0.35, 2.2, 12), new THREE.MeshStandardMaterial({ color: c, emissive: c, emissiveIntensity: 0.4 })); m.rotation.x = Math.PI; m.visible = false; this.root.add(m); return m; };
-    this.probeR = probe(0xff3030); this.probeB = probe(0x222222);
+    this.ghosts = new THREE.Group(); this.root.add(this.ghosts);
+    this.demos = [];
+    this.inventory = null;
+    this.toolProps = {};
+    this.setInventory(null);
     // أضواء مشتركة لأقوى الـLEDs
     this.ledLights = [0, 1, 2, 3].map(() => { const l = new THREE.PointLight(0xffffff, 0, 16, 2); this.root.add(l); return l; });
     this.smoke = [];
@@ -259,7 +275,11 @@ export class Lab {
     const err = this.validate(type, t);
     if (err) { this.emit('toast', err, 'warn'); return null; }
     if (opts.history !== false) this.pushHistory();
-    const c = { id: opts.id || this.nextId(type), type, t, props: { ...props }, burned: false };
+    if (opts.fromTool && this.inventory && !(type === 'wire' && !this.inventory.some((x) => x.type === 'wire'))) {
+      const it = this.inventory.find((x) => x.type === type && x.key === this.toolKey);
+      if (!it || it.left <= 0) { this.emit('toast', 'ما بقي من هذه القطعة في الصينية', 'warn'); return null; }
+    }
+    const c = { id: opts.id || this.nextId(type), type, t, props: { ...(opts.fromTool ? this.toolProps : {}), ...props }, burned: false };
     if (type === 'resistor') c.props.ohms ??= this.defaults.ohms;
     if (type === 'led') c.props.color ??= this.defaults.color;
     if (type === 'pot') { c.props.ohms ??= 10000; c.props.pos ??= 0.5; }
@@ -270,7 +290,13 @@ export class Lab {
     this.rebuild(c);
     this.dirty = true;
     this.log({ type: 'add', id: c.id, what: COMP_NAMES[type], at: t.map((x) => this.terminals.get(x).label).join(' ↔ ') });
+    if (opts.fromTool && this.inventory && this.toolKey) {
+      c.inv = this.toolKey; this.syncInventory();
+      const it = this.inventory.find((x) => x.key === this.toolKey);
+      if (it && it.left <= 0 && type !== 'wire') this.setTool('select');
+    }
     this.emit('change');
+    this.emit('added', c);
     return c;
   }
   remove(id, history = true) {
@@ -281,6 +307,7 @@ export class Lab {
     this.components.splice(i, 1);
     c.t.forEach((t) => this.occupied.delete(t));
     this.disposeObj(id);
+    this.syncInventory();
     if (this.selected === id) this.select(null);
     this.dirty = true;
     this.log({ type: 'remove', id });
@@ -344,15 +371,26 @@ export class Lab {
       if (c.t.some((t) => !this.terminals.has(t) || this.occupied.has(t))) continue;
       this.components.push(cc); cc.t.forEach((t) => this.occupied.set(t, cc.id)); this.rebuild(cc);
     }
+    this.syncInventory();
     this.dirty = true;
     this.emit('change');
   }
   setBattery(v, history = true) { if (history) this.pushHistory(); this.battery.v = v; this.bat.userData.setLabel(v); this.dirty = true; this.emit('change'); }
 
   // ——————————————————————————— التفاعل
-  setTool(t) {
-    this.tool = t; this.pending = []; this.pendingRing.visible = false; this.preview.visible = false;
-    if (t !== 'meter') { this.probeR.visible = this.probeB.visible = false; this.meter = { red: null, black: null }; this.emit('meter', null); }
+  setTool(t, key) {
+    this.tool = t; this.pending = [];
+    if (key === undefined) {
+      this.toolKey = null; this.toolProps = {};
+      if (this.inventory && !['select', 'meter'].includes(t)) {
+        const it = this.inventory.find((x) => x.type === t && x.left > 0);
+        if (it) { this.toolKey = it.key; this.toolProps = { ...(it.props || {}) }; }
+        else if (t !== 'wire') { this.emit('toast', 'هذه القطعة مو ضمن قطع الدرس — خذ القطع من الصينية 🧺', 'info'); t = 'select'; this.tool = 'select'; }
+      }
+      if (this.trayItems) this.renderTray();
+    } this.pendingRing.visible = false; this.preview.visible = false;
+    if (t !== 'meter') { this.meter = { red: null, black: null }; this.dmm.userData.setProbes(null, null); this.dmm.userData.setReading(null); this.emit('meter', null); }
+    if (t === 'meter') this.dmm.userData.setReading(0);
     this.emit('tool', t);
   }
   screenPos(v) {
@@ -412,6 +450,8 @@ export class Lab {
     return s;
   }
   click(x, y, touch) {
+    const th = this.pickTray(x, y);
+    if (th != null) { this.chooseTray(th); return; }
     if (this.tool === 'select') {
       const hit = this.pickComponent(x, y);
       if (hit?.comp) this.select(hit.comp);
@@ -430,7 +470,7 @@ export class Lab {
       const m = t.id.match(/^bb:([a-j])(\d+)$/);
       if (!m) return this.emit('toast', 'ركّب المقاومة المتغيرة في المنطقة الرئيسية للبريدبورد', 'warn');
       const c = +m[2]; if (c > 28) return this.emit('toast', 'ما فيه مكان لثلاث أرجل هنا — اختر عموداً أبعد عن الطرف', 'warn');
-      this.add('pot', [0, 1, 2].map((k) => `bb:${m[1]}${c + k}`));
+      this.add('pot', [0, 1, 2].map((k) => `bb:${m[1]}${c + k}`), {}, { fromTool: true });
       return;
     }
     if (!this.pending.length) {
@@ -441,16 +481,17 @@ export class Lab {
       if (t.id === this.pending[0]) { this.pending = []; this.pendingRing.visible = false; this.emit('hint'); return; }
       const ids = [this.pending[0], t.id];
       this.pending = []; this.pendingRing.visible = false; this.preview.visible = false;
-      this.add(this.tool, ids);
+      this.add(this.tool, ids, {}, { fromTool: true });
       this.emit('hint');
     }
   }
   updateProbes() {
     const { red, black } = this.meter;
-    this.probeR.visible = !!red; this.probeB.visible = !!black;
-    if (red) this.probeR.position.copy(this.terminals.get(red).pos).add(new THREE.Vector3(0, 1.3, 0));
-    if (black) this.probeB.position.copy(this.terminals.get(black).pos).add(new THREE.Vector3(0, 1.3, 0));
-    this.emit('meter', this.meterReading());
+    const tp = (id) => id && this.terminals.get(id).pos.clone().add(new THREE.Vector3(0, 0.15, 0));
+    this.dmm.userData.setProbes(tp(red), tp(black));
+    const r = this.meterReading();
+    this.dmm.userData.setReading(r?.v ?? 0);
+    this.emit('meter', r);
   }
   meterReading() {
     const { red, black } = this.meter;
@@ -502,7 +543,7 @@ export class Lab {
       const o = this.objects.get(c.id); const st = r.comp[c.id]; if (!o || !st) continue;
       if (c.type === 'led' && !c.burned) {
         const b = st.brightness;
-        o.userData.bodyMat.emissiveIntensity = b * 2.6;
+        o.userData.bodyMat.emissiveIntensity = b * 9; o.userData.dieMat.emissiveIntensity = b * 14;
         o.userData.glow.material.opacity = Math.min(0.95, b * 0.8);
         o.userData.glow.scale.setScalar(3 + b * 4);
         if (b > 0.03) leds.push({ b, pos: o.userData.center, color: o.userData.color });
@@ -517,17 +558,25 @@ export class Lab {
     this.ledLights.forEach((l, i) => { const L = leds[i]; if (L) { l.intensity = L.b * 40; l.color.set(L.color); l.position.copy(L.pos).add(new THREE.Vector3(0, 1.2, 0)); } else l.intensity = 0; });
     // LED اللوحة
     const v13 = (r.V.get('ard:D13') ?? 0) - (r.V.get('ard:GND') ?? 0);
-    this.ard.userData.ledL.emissiveIntensity = v13 > 2.5 ? 2.5 : v13 > 0.5 ? v13 / 2 : 0;
+    this.ard.userData.ledL.emissiveIntensity = v13 > 2.5 ? 6 : v13 > 0.5 ? v13 : 0;
     // الطنان
     const buzz = this.components.find((c) => c.type === 'buzzer' && r.comp[c.id]?.active);
     let freq = 2400;
     const rt = this.app.arduinoRT; const tp = rt?.pins.find((p) => p.tone);
     if (tp) freq = tp.tone;
     this.emit('buzz', buzz ? { freq, level: Math.min(1, r.comp[buzz.id].i / 0.02) } : null);
-    if (this.meter.red) this.emit('meter', this.meterReading());
+    if (this.meter.red) { const mr = this.meterReading(); this.dmm.userData.setReading(mr?.v ?? 0); this.emit('meter', mr); }
   }
   frame(dt, t) {
     if (this.dirty) this.runSim();
+    ghostPulse(t);
+    for (let i = this.demos.length - 1; i >= 0; i--) {
+      const d = this.demos[i]; d.t += dt / d.dur;
+      const k = Math.min(1, d.t);
+      if (k < 0.7) { const e = k / 0.7; const s2 = 1 - Math.pow(1 - e, 3); d.obj.position.lerpVectors(d.from, new THREE.Vector3(), s2); d.obj.position.y += Math.sin(Math.PI * s2) * 12; }
+      else d.obj.position.set(0, 0, 0);
+      if (k >= 1) { this.root.remove(d.obj); this.demos.splice(i, 1); d.done(); }
+    }
     for (const [id, f] of this.flow) {
       if (!this.showFlow || !f.speed) { f.mesh.count = 0; continue; }
       f.phase = (f.phase + f.speed * dt + 1) % 1;
@@ -543,8 +592,130 @@ export class Lab {
     }
     for (const c of this.components) if (c.type === 'buzzer' && this.result?.comp[c.id]?.active) { const o = this.objects.get(c.id); o.userData.body.position.y = o.userData.baseY + Math.sin(t * 90) * 0.03; }
     if (this.selected && this.selBox.visible) this.selBox.update();
-    if (this.app.piRT?.running) this.pi.userData.ledAct.emissiveIntensity = Math.random() < 0.2 ? 2 : 0.2; else this.pi.userData.ledAct.emissiveIntensity = 0;
-    this.ard.userData.ledTX.emissiveIntensity = Math.max(0, this.ard.userData.ledTX.emissiveIntensity - dt * 12);
+    if (this.app.piRT?.running) this.pi.userData.ledAct.emissiveIntensity = Math.random() < 0.2 ? 6 : 0.4; else this.pi.userData.ledAct.emissiveIntensity = 0;
+    this.ard.userData.ledTX.emissiveIntensity = Math.max(0, this.ard.userData.ledTX.emissiveIntensity - dt * 30);
+  }
+
+  // ——————————————————————————— صينية القطع والدروس الموجّهة
+  setInventory(list) {
+    this.inventory = list ? list.map((x, i) => ({ key: 'k' + i, left: x.count ?? 1, ...x })) : null;
+    this.renderTray();
+  }
+  syncInventory() {
+    if (!this.inventory) return;
+    let changed = false;
+    for (const it of this.inventory) { const left = (it.count ?? 1) - this.components.filter((c) => c.inv === it.key).length; if (left !== it.left) { it.left = left; changed = true; } }
+    if (changed) this.renderTray();
+  }
+  traySpec() { return this.inventory ? this.inventory.filter((x) => x.type !== 'wire').slice(0, TRAY.slots) : FREE_TRAY.map((x, i) => ({ ...x, key: 'f' + i, left: Infinity })); }
+  renderTray() {
+    for (const o of [...this.trayItems.children]) { this.trayItems.remove(o); o.traverse((x) => x.geometry?.dispose?.()); }
+    const spec = this.traySpec();
+    const ud = this.tray.userData;
+    spec.forEach((it, i) => {
+      const sx = TRAY_POS.x + ud.slotX(i), sz = TRAY_POS.z, y = ud.foamTop;
+      const P = (dx, dz = 0) => new THREE.Vector3(sx + dx, y, sz + dz);
+      const n = Math.min(3, it.left === Infinity ? 2 : it.left);
+      const grp = new THREE.Group(); grp.userData.trayIdx = i;
+      for (let k = 0; k < n; k++) {
+        const dz = (k - (n - 1) / 2) * 2.6;
+        let o;
+        switch (it.type) {
+          case 'resistor': o = makeResistor(P(-1.9, dz), P(1.9, dz), it.props.ohms || 220); break;
+          case 'led': o = makeLED(P(-0.5, dz), P(0.5, dz), it.props.color || 'red'); break;
+          case 'button': o = makeButton(P(-1.1, dz), P(1.1, dz)); break;
+          case 'buzzer': o = makeBuzzer(P(-1.2, 0), P(1.2, 0)); break;
+          case 'pot': o = makePot([P(-1, 1.2), P(0, 1.2), P(1, 1.2)], 0.5); break;
+          case 'ldr': o = makeLDR(P(-0.5, dz), P(0.5, dz)); break;
+        }
+        if (!o) continue;
+        o.traverse((x) => { x.userData.trayIdx = i; if (x.isSprite) x.visible = false; });
+        grp.add(o);
+        if (it.type === 'buzzer' || it.type === 'pot') break;
+      }
+      if (it.left !== Infinity) {
+        const lbl = textSprite(it.left > 0 ? '×' + it.left : '✓', { bg: it.left > 0 ? '#ffd23f' : '#3ddc97' });
+        lbl.position.set(sx, 7.5, sz + 4); grp.add(lbl);
+      }
+      if (this.toolKey && it.key === this.toolKey) {
+        const ring = new THREE.Mesh(new THREE.BoxGeometry(TRAY.slotW - 0.6, 0.2, ud.Wd - 0.6), new THREE.MeshBasicMaterial({ color: 0xffd23f, transparent: true, opacity: 0.55 }));
+        ring.position.set(sx, 2.3, sz); grp.add(ring);
+      }
+      this.trayItems.add(grp);
+    });
+  }
+  pickTray(x, y) {
+    const r = this.app.renderer.domElement.getBoundingClientRect();
+    const v = new THREE.Vector2((x / r.width) * 2 - 1, -(y / r.height) * 2 + 1);
+    const rc = new THREE.Raycaster(); rc.setFromCamera(v, this.app.camera);
+    const hits = rc.intersectObjects([...this.trayItems.children, this.tray], true);
+    for (const h of hits) {
+      if (h.object.userData.trayIdx != null) return h.object.userData.trayIdx;
+      if (h.object.parent === this.tray) {
+        const lx = h.point.x - TRAY_POS.x; const i = Math.floor((lx + this.tray.userData.L / 2 - 0.6) / TRAY.slotW);
+        if (i >= 0 && i < this.traySpec().length) return i;
+      }
+    }
+    return null;
+  }
+  chooseTray(i) {
+    const it = this.traySpec()[i]; if (!it) return;
+    if (it.left <= 0) return this.emit('toast', 'خلصت هذه القطعة من الصينية ✓', 'info');
+    this.setTool(it.type, it.key);
+    this.toolKey = it.key; this.toolProps = { ...it.props };
+    this.renderTray();
+    this.emit('trayPick', it);
+  }
+  chooseInventoryWire() {
+    const it = this.inventory?.find((x) => x.type === 'wire');
+    this.setTool('wire', it ? it.key : undefined);
+    if (it) { this.toolKey = it.key; this.toolProps = { ...(it.props || {}) }; }
+  }
+  clearGhosts() { for (const o of [...this.ghosts.children]) { this.ghosts.remove(o); o.traverse((x) => x.geometry?.dispose?.()); } }
+  buildComp(spec, terms) {
+    const P = terms.map((t) => this.terminals.get(t).pos.clone());
+    const pr = spec.props || {};
+    switch (spec.type) {
+      case 'resistor': return makeResistor(P[0], P[1], pr.ohms || 220);
+      case 'led': return makeLED(P[0], P[1], pr.color || 'red');
+      case 'button': return makeButton(P[0], P[1]);
+      case 'buzzer': return makeBuzzer(P[0], P[1]);
+      case 'pot': return makePot(P, pr.pos ?? 0.5);
+      case 'ldr': return makeLDR(P[0], P[1]);
+      case 'wire': return makeWire(P[0], P[1], pr.color || 'yellow');
+    }
+  }
+  showGhost(specs) {
+    this.clearGhosts();
+    for (const sp of [].concat(specs || [])) {
+      if (!sp.t || sp.t.some((t) => !this.terminals.has(t))) continue;
+      if (sp.type !== 'mark') { const g = ghostify(this.buildComp(sp, sp.t)); this.ghosts.add(g); }
+      sp.t.forEach((t, i) => {
+        const term = this.terminals.get(t);
+        let txt = term.label.replace(/^أردوينو /, '').replace(/^راسبيري: /, '').replace(/^البطارية /, '');
+        if (/^bb:(tp|bp)/.test(t)) txt = '+'; if (/^bb:(tn|bn)/.test(t)) txt = '−';
+        if (sp.type === 'led') txt += i === 0 ? ' (+)' : ' (−)';
+        if (sp.type === 'mark') txt = (i === 0 ? '🔴 ' : '⚫ ') + txt;
+        const s = textSprite(txt, { bg: sp.type === 'mark' ? (i === 0 ? '#ff8fa3' : '#d9dde3') : sp.type === 'led' && i === 0 ? '#ff6b9a' : '#4cc9f0', size: 52 });
+        s.position.copy(term.pos).add(new THREE.Vector3(0, sp.type === 'wire' ? 9 : sp.type === 'mark' ? 4 : 6, 0)); s.scale.multiplyScalar(0.8);
+        this.ghosts.add(s);
+        const ring = new THREE.Mesh(new THREE.TorusGeometry(0.55, 0.1, 8, 24), new THREE.MeshBasicMaterial({ color: 0x3ad6ff }));
+        ring.rotation.x = Math.PI / 2; ring.position.copy(term.pos).add(new THREE.Vector3(0, 0.1, 0)); this.ghosts.add(ring);
+      });
+    }
+  }
+  demo(spec) {
+    return new Promise((done) => {
+      if (!spec?.t) return done();
+      const obj = this.buildComp(spec, spec.t);
+      const center = new THREE.Box3().setFromObject(obj).getCenter(new THREE.Vector3());
+      const spec2 = this.traySpec(); const idx = spec2.findIndex((x) => x.type === spec.type);
+      const src = idx >= 0 ? new THREE.Vector3(TRAY_POS.x + this.tray.userData.slotX(idx), 3, TRAY_POS.z) : new THREE.Vector3(TRAY_POS.x, 12, TRAY_POS.z + 4);
+      const from = src.sub(center);
+      obj.position.copy(from);
+      this.root.add(obj);
+      this.demos.push({ obj, from, t: 0, dur: 2.6, done });
+    });
   }
 
   // ——————————————————————————— وصف للمساعد الذكي

@@ -20,39 +20,70 @@ export const M = {
   copper: () => mat('copper', { color: 0xd88b4a, metalness: 1, roughness: 0.3 }),
 };
 
-function canvasTex(w, h, draw) {
+export function canvasTex(w, h, draw, srgb = true) {
   const c = document.createElement('canvas'); c.width = w; c.height = h;
   const g = c.getContext('2d'); draw(g, w, h);
-  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8;
+  const t = new THREE.CanvasTexture(c); if (srgb) t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8;
   return t;
 }
 
 // ———————————————————————————— الطاولة
 export function makeBench() {
   const g = new THREE.Group();
-  const tex = canvasTex(2048, 2048, (c, w, h) => {
-    c.fillStyle = '#1f5a4c'; c.fillRect(0, 0, w, h);
-    const step = w / 64;
-    for (let i = 0; i <= 64; i++) {
-      c.strokeStyle = i % 8 === 0 ? 'rgba(255,255,255,0.22)' : 'rgba(255,255,255,0.08)';
-      c.lineWidth = i % 8 === 0 ? 3 : 1.5;
+  // حصيرة ESD مطاطية واقعية
+  const W = 150, D = 104;
+  const tex = canvasTex(2048, 1420, (c, w, h) => {
+    c.fillStyle = '#2f6f5e'; c.fillRect(0, 0, w, h);
+    const img = c.getImageData(0, 0, w, h); const d = img.data;
+    for (let i = 0; i < d.length; i += 4) { const n = (Math.random() - 0.5) * 14; d[i] += n; d[i + 1] += n; d[i + 2] += n; }
+    c.putImageData(img, 0, 0);
+    const step = w / 75;
+    for (let i = 0; i <= 75; i++) {
+      c.strokeStyle = i % 5 === 0 ? 'rgba(255,255,255,0.20)' : 'rgba(255,255,255,0.07)'; c.lineWidth = i % 5 === 0 ? 2.5 : 1.2;
       c.beginPath(); c.moveTo(i * step, 0); c.lineTo(i * step, h); c.stroke();
-      c.beginPath(); c.moveTo(0, i * step); c.lineTo(w, i * step); c.stroke();
+      if (i * step < h) { c.beginPath(); c.moveTo(0, i * step); c.lineTo(w, i * step); c.stroke(); }
     }
-    c.fillStyle = 'rgba(255,255,255,0.18)'; c.font = 'bold 34px sans-serif';
-    for (let i = 0; i < 64; i += 8) c.fillText(String(i), i * step + 6, 36);
-    c.save(); c.globalAlpha = 0.18; c.strokeStyle = '#fff'; c.lineWidth = 3;
-    for (const a of [30, 45, 60]) { c.beginPath(); c.moveTo(w * 0.86, h * 0.92); c.lineTo(w * 0.86 - Math.cos(a * Math.PI / 180) * 260, h * 0.92 - Math.sin(a * Math.PI / 180) * 260); c.stroke(); }
-    c.restore();
+    c.fillStyle = 'rgba(255,255,255,0.22)'; c.font = 'bold 30px sans-serif';
+    for (let i = 0; i < 75; i += 10) c.fillText(String(i), i * step + 5, 30);
+    c.font = 'bold 34px sans-serif'; c.fillStyle = 'rgba(255,255,255,0.28)';
+    c.fillText('ESD SAFE WORK MAT  ⏚  ANTI-STATIC 10⁶–10⁹ Ω', 40, h - 34);
+    c.strokeStyle = 'rgba(255,255,255,0.3)'; c.lineWidth = 3;
+    c.beginPath(); c.arc(w - 120, h - 120, 60, 0, Math.PI * 2); c.stroke();
+    c.beginPath(); c.moveTo(w - 120, h - 160); c.lineTo(w - 120, h - 120); c.moveTo(w - 150, h - 120); c.lineTo(w - 90, h - 120); c.moveTo(w - 140, h - 105); c.lineTo(w - 100, h - 105); c.moveTo(w - 130, h - 92); c.lineTo(w - 110, h - 92); c.stroke();
   });
-  const mat1 = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.92 });
-  const mesh = new THREE.Mesh(new THREE.BoxGeometry(128, 1.2, 80), mat1);
+  const bump = noiseTexture(512, 18);
+  bump.repeat.set(8, 6); bump.wrapS = bump.wrapT = THREE.RepeatWrapping;
+  const matM = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.93, bumpMap: bump, bumpScale: 0.6 });
+  const edge = new THREE.MeshStandardMaterial({ color: 0x24584a, roughness: 0.9 });
+  const mesh = new THREE.Mesh(new RoundedBoxGeometry(W, 1.2, D, 2, 0.5), [edge, edge, matM, edge, edge, edge]);
   mesh.position.y = -0.6; mesh.receiveShadow = true;
   g.add(mesh);
-  const desk = new THREE.Mesh(new THREE.BoxGeometry(170, 3, 110), new THREE.MeshStandardMaterial({ color: 0x4a3a2c, roughness: 0.7 }));
-  desk.position.y = -2.7; desk.receiveShadow = true;
+  // مكتب خشبي
+  const wood = canvasTex(2048, 1024, (c, w, h) => {
+    const grd = c.createLinearGradient(0, 0, 0, h); grd.addColorStop(0, '#a26b3f'); grd.addColorStop(1, '#8a5530');
+    c.fillStyle = grd; c.fillRect(0, 0, w, h);
+    for (let i = 0; i < 260; i++) {
+      const y = Math.random() * h; const a = 0.04 + Math.random() * 0.1;
+      c.strokeStyle = Math.random() < 0.5 ? `rgba(60,30,10,${a})` : `rgba(255,210,160,${a * 0.6})`;
+      c.lineWidth = 1 + Math.random() * 4; c.beginPath(); c.moveTo(0, y);
+      for (let x = 0; x <= w; x += 64) c.lineTo(x, y + Math.sin(x / 180 + i) * 6 + Math.sin(x / 47) * 2);
+      c.stroke();
+    }
+    for (let k = 0; k < 7; k++) { const x = Math.random() * w, y = Math.random() * h; const r = c.createRadialGradient(x, y, 2, x, y, 40); r.addColorStop(0, 'rgba(70,35,12,0.55)'); r.addColorStop(1, 'rgba(70,35,12,0)'); c.fillStyle = r; c.beginPath(); c.ellipse(x, y, 40, 16, 0, 0, Math.PI * 2); c.fill(); }
+  });
+  wood.wrapS = wood.wrapT = THREE.RepeatWrapping; wood.repeat.set(1.4, 1);
+  const desk = new THREE.Mesh(new RoundedBoxGeometry(210, 4, 150, 3, 1), new THREE.MeshStandardMaterial({ map: wood, roughness: 0.55, metalness: 0.0 }));
+  desk.position.y = -3.2; desk.receiveShadow = true;
   g.add(desk);
   return g;
+}
+
+export function noiseTexture(size = 256, amp = 30) {
+  return canvasTex(size, size, (c, w, h) => {
+    const img = c.createImageData(w, h); const d = img.data;
+    for (let i = 0; i < d.length; i += 4) { const v = 128 + (Math.random() - 0.5) * amp * 2; d[i] = d[i + 1] = d[i + 2] = v; d[i + 3] = 255; }
+    c.putImageData(img, 0, 0);
+  }, false);
 }
 
 // ———————————————————————————— البريدبورد
@@ -96,7 +127,15 @@ export function makeBreadboard() {
     for (const r of [...BB.rowsTop, ...BB.rowsBot]) { c.fillText(r, X(-15.4), Z(BB.rowZ[r])); c.fillText(r, X(15.4), Z(BB.rowZ[r])); }
     for (const p of BB.railPositions()) for (const k in BB.rails) hole(BB.railX(p), BB.rails[k]);
   });
-  const top = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.75 });
+  const bump = canvasTex(W * 24, D * 24, (c, w, h) => {
+    c.fillStyle = '#fff'; c.fillRect(0, 0, w, h);
+    const X = (x) => (x + W / 2) * 24, Z = (z) => (z + D / 2) * 24;
+    c.fillStyle = '#9a9a9a'; c.fillRect(0, Z(-0.45), w, 0.9 * 24);
+    const hole = (x, z) => { c.fillStyle = '#000'; c.fillRect(X(x) - 5, Z(z) - 5, 10, 10); };
+    for (let col = 1; col <= 30; col++) for (const r of [...BB.rowsTop, ...BB.rowsBot]) hole(BB.colX(col), BB.rowZ[r]);
+    for (const p of BB.railPositions()) for (const k in BB.rails) hole(BB.railX(p), BB.rails[k]);
+  }, false);
+  const top = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.62, bumpMap: bump, bumpScale: 2.2 });
   const side = new THREE.MeshStandardMaterial({ color: 0xeeebe3, roughness: 0.75 });
   const body = new THREE.Mesh(new THREE.BoxGeometry(W, BB.H, D), [side, side, top, side, side, side]);
   body.position.y = BB.H / 2; body.castShadow = true; body.receiveShadow = true;
@@ -205,7 +244,7 @@ export function makeArduino() {
   };
   g.userData.ledL = mkLed(-7.2, -5.6, 0xffa020);
   g.userData.ledOn = mkLed(8.6, -5.4, 0x30ff60);
-  g.userData.ledOn.emissiveIntensity = 2.2;
+  g.userData.ledOn.emissiveIntensity = 5;
   g.userData.ledTX = mkLed(-7.2, -3.6, 0xffa020);
   g.userData.kind = 'arduino';
   return g;
@@ -269,7 +308,7 @@ export function makePi() {
   const usbc = new THREE.Mesh(new THREE.BoxGeometry(3.6, 1.3, 2.9), M.metal()); usbc.position.set(-13, PI.top + 0.65, 10.3); g.add(usbc);
   const audio = new THREE.Mesh(new THREE.BoxGeometry(2.6, 2.4, 4.8), M.black()); audio.position.set(-0.8, PI.top + 1.2, 9.4); g.add(audio);
   const mk = (x, z, color) => { const m = new THREE.MeshStandardMaterial({ color: 0x333333, emissive: color, emissiveIntensity: 0, roughness: 0.3 }); const l = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.35, 0.5), m); l.position.set(x, PI.top + 0.18, z); g.add(l); return m; };
-  g.userData.ledPwr = mk(-15.6, 3.2, 0xff2020); g.userData.ledPwr.emissiveIntensity = 2;
+  g.userData.ledPwr = mk(-15.6, 3.2, 0xff2020); g.userData.ledPwr.emissiveIntensity = 5;
   g.userData.ledAct = mk(-15.6, 4.4, 0x30ff60);
   g.userData.kind = 'pi';
   return g;
@@ -307,7 +346,7 @@ export function makeBattery() {
   return g;
 }
 
-// ———————————————————————————— المكونات
+// ———————————————————————————— المكونات (نماذج واقعية)
 const BAND = ['#111111', '#7b3f00', '#e02020', '#ff7a00', '#f5d400', '#1ea83c', '#1f5bff', '#8a2be2', '#888888', '#ffffff'];
 export function resistorBands(ohms) {
   let exp = 0, v = ohms;
@@ -327,31 +366,40 @@ function tube(points, r, material, tension = 0.0) {
   m.castShadow = true;
   return m;
 }
-
 function legPath(p, top, end) {
   return [new THREE.Vector3(p.x, p.y - 0.4, p.z), new THREE.Vector3(p.x, p.y + 0.05, p.z), new THREE.Vector3(p.x, top - 0.25, p.z), new THREE.Vector3((p.x * 0.7 + end.x * 0.3), top - 0.05, (p.z * 0.7 + end.z * 0.3)), end];
 }
+const tinned = () => mat('tinned', { color: 0xc9ced4, metalness: 1, roughness: 0.22 });
 
+// مقاومة بشكل «عظمة الكلب» الحقيقي
+function dogbone(L) {
+  const R = (y) => { const t = Math.abs(y) / (L / 2); if (t > 0.97) return 0.07 + (1 - t) / 0.03 * 0.2; if (t > 0.62) return 0.34; if (t > 0.5) return 0.34 - (0.62 - t) / 0.12 * 0.06; return 0.28; };
+  const pts = []; const N = 40;
+  for (let i = 0; i <= N; i++) { const y = -L / 2 + (L * i) / N; pts.push(new THREE.Vector2(Math.max(0.07, R(y)), y)); }
+  return { geo: new THREE.LatheGeometry(pts, 28), R };
+}
 export function makeResistor(p1, p2, ohms) {
   const g = new THREE.Group();
   const d = p2.clone().sub(p1); d.y = 0;
   const len = d.length();
   const mid = p1.clone().add(p2).multiplyScalar(0.5);
   const h = Math.max(p1.y, p2.y) + 0.9;
-  const dir = d.clone().normalize();
-  const bodyLen = Math.min(2.4, Math.max(1.3, len - 1.0));
+  const dir = d.lengthSq() ? d.clone().normalize() : new THREE.Vector3(1, 0, 0);
+  const bodyLen = Math.min(2.6, Math.max(1.5, len - 0.9));
   const e1 = mid.clone().addScaledVector(dir, -bodyLen / 2); e1.y = h;
   const e2 = mid.clone().addScaledVector(dir, bodyLen / 2); e2.y = h;
-  g.add(tube(legPath(p1, h, e1), 0.07, M.metal(), 0.1));
-  g.add(tube(legPath(p2, h, e2), 0.07, M.metal(), 0.1));
+  g.add(tube(legPath(p1, h, e1), 0.065, tinned(), 0.1));
+  g.add(tube(legPath(p2, h, e2), 0.065, tinned(), 0.1));
   const body = new THREE.Group();
-  const bodyM = new THREE.MeshStandardMaterial({ color: 0xd8c39a, roughness: 0.55 });
-  const cyl = new THREE.Mesh(new THREE.CapsuleGeometry(0.34, bodyLen - 0.6, 6, 16), bodyM); cyl.rotation.z = Math.PI / 2; cyl.castShadow = true; body.add(cyl);
+  const bodyM = new THREE.MeshStandardMaterial({ color: 0xd9c49b, roughness: 0.5, emissive: 0x000000 });
+  const { geo, R } = dogbone(bodyLen);
+  const m = new THREE.Mesh(geo, bodyM); m.rotation.z = Math.PI / 2; m.castShadow = true; body.add(m);
   const bands = resistorBands(ohms);
-  const positions = [-0.34, -0.14, 0.06, 0.36].map((t) => t * (bodyLen / 1.6));
+  const pos = [-0.36, -0.2, -0.04, 0.32].map((t) => t * bodyLen);
   bands.forEach((c, i) => {
-    const b = new THREE.Mesh(new THREE.CylinderGeometry(0.352, 0.352, 0.13, 16), new THREE.MeshStandardMaterial({ color: c, roughness: 0.5, metalness: c === '#d4af37' ? 0.8 : 0 }));
-    b.rotation.z = Math.PI / 2; b.position.x = positions[i]; body.add(b);
+    const r = R(pos[i]) + 0.008;
+    const b = new THREE.Mesh(new THREE.CylinderGeometry(r, r, bodyLen * 0.055, 28, 1, true), new THREE.MeshStandardMaterial({ color: c, roughness: 0.45, metalness: c === '#d4af37' ? 0.85 : 0 }));
+    b.rotation.z = Math.PI / 2; b.position.x = pos[i]; body.add(b);
   });
   body.position.copy(mid); body.position.y = h;
   body.rotation.y = -Math.atan2(dir.z, dir.x);
@@ -361,34 +409,40 @@ export function makeResistor(p1, p2, ohms) {
   return g;
 }
 
+// LED 5mm حقيقي: إيبوكسي شفاف مع السندان والعمود الداخليين
 export function makeLED(p1, p2, color) {
   const g = new THREE.Group();
   const info = LED_COLORS[color] || LED_COLORS.red;
   const mid = p1.clone().add(p2).multiplyScalar(0.5);
-  const h = Math.max(p1.y, p2.y) + 2.2;
+  const h = Math.max(p1.y, p2.y) + 2.0;
   const d = p2.clone().sub(p1); d.y = 0; const dir = d.lengthSq() ? d.clone().normalize() : new THREE.Vector3(1, 0, 0);
   const a = mid.clone().addScaledVector(dir, -0.25); a.y = h;
   const k = mid.clone().addScaledVector(dir, 0.25); k.y = h;
-  const leg = (p, e, bend) => tube([new THREE.Vector3(p.x, p.y - 0.4, p.z), new THREE.Vector3(p.x, p.y + 0.1, p.z), new THREE.Vector3(p.x, h - 0.9 - bend, p.z), new THREE.Vector3(e.x, h - 0.35, e.z), e], 0.055, M.metal(), 0.1);
-  g.add(leg(p1, a, 0.25)); // الأنود (أطول، مع انحناءة)
+  const leg = (p, e, bend) => tube([new THREE.Vector3(p.x, p.y - 0.4, p.z), new THREE.Vector3(p.x, p.y + 0.1, p.z), new THREE.Vector3(p.x, h - 0.9 - bend, p.z), new THREE.Vector3(e.x, h - 0.35, e.z), e], 0.05, tinned(), 0.1);
+  g.add(leg(p1, a, 0.3));
   g.add(leg(p2, k, 0));
-  const bodyM = new THREE.MeshPhysicalMaterial({ color: info.hex, roughness: 0.15, transmission: 0.0, transparent: true, opacity: 0.82, emissive: info.hex, emissiveIntensity: 0, clearcoat: 1 });
+  const tint = new THREE.Color(info.hex);
+  const bodyM = new THREE.MeshPhysicalMaterial({ color: tint.clone().lerp(new THREE.Color(0xffffff), 0.15), roughness: 0.08, transparent: true, opacity: 0.62, emissive: info.hex, emissiveIntensity: 0, clearcoat: 1, clearcoatRoughness: 0.05, ior: 1.5, depthWrite: false });
   const body = new THREE.Group();
-  const cyl = new THREE.Mesh(new THREE.CylinderGeometry(0.62, 0.62, 0.95, 24), bodyM); cyl.position.y = 0.47; body.add(cyl);
-  const dome = new THREE.Mesh(new THREE.SphereGeometry(0.62, 24, 12, 0, Math.PI * 2, 0, Math.PI / 2), bodyM); dome.position.y = 0.95; body.add(dome);
-  const rim = new THREE.Mesh(new THREE.CylinderGeometry(0.72, 0.72, 0.16, 24), bodyM); rim.position.y = 0.08; body.add(rim);
-  // الجانب المسطح (الكاثود)
-  const flat = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.16, 0.5), mat('ledflat', { color: 0x999999 }));
-  flat.position.set(0.7, 0.08, 0); body.add(flat);
-  body.position.set(mid.x, h, mid.z);
+  const R = 0.95;
+  const cyl = new THREE.Mesh(new THREE.CylinderGeometry(R, R, 1.55, 36), bodyM); cyl.position.y = 0.95; body.add(cyl);
+  const dome = new THREE.Mesh(new THREE.SphereGeometry(R, 36, 18, 0, Math.PI * 2, 0, Math.PI / 2), bodyM); dome.position.y = 1.72; body.add(dome);
+  const rim = new THREE.Mesh(new THREE.CylinderGeometry(1.1, 1.1, 0.3, 36, 1, false, 0.35, Math.PI * 2 - 0.7), bodyM); rim.position.y = 0.15; body.add(rim);
+  // السندان (الكاثود) والعمود (الأنود) داخل الإيبوكسي
+  const metal = mat('ledframe', { color: 0x8d9299, metalness: 1, roughness: 0.35 });
+  const anvil = new THREE.Mesh(new THREE.BoxGeometry(0.55, 1.1, 0.16), metal); anvil.position.set(0.28, 1.0, 0); body.add(anvil);
+  const cup = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.14, 0.18, 12), metal); cup.position.set(0.2, 1.62, 0); body.add(cup);
+  const post = new THREE.Mesh(new THREE.BoxGeometry(0.16, 1.25, 0.12), metal); post.position.set(-0.3, 1.0, 0); body.add(post);
+  const die = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.06, 0.12), new THREE.MeshStandardMaterial({ color: 0x222222, emissive: info.hex, emissiveIntensity: 0 })); die.position.set(0.2, 1.73, 0); body.add(die);
+  const bond = new THREE.Mesh(new THREE.TorusGeometry(0.25, 0.012, 4, 12, Math.PI), M.gold()); bond.position.set(-0.05, 1.72, 0); body.add(bond);
+  body.position.set(mid.x, h - 0.3, mid.z);
   body.rotation.y = -Math.atan2(dir.z, dir.x);
   body.traverse((o) => (o.castShadow = true));
   g.add(body);
-  // توهج
   const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTexture(), color: info.hex, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false }));
-  glow.position.set(mid.x, h + 0.8, mid.z); glow.scale.set(5, 5, 5);
+  glow.position.set(mid.x, h + 1.0, mid.z); glow.scale.set(5, 5, 5);
   g.add(glow);
-  g.userData = { bodyMat: bodyM, glow, center: new THREE.Vector3(mid.x, h + 0.6, mid.z), color: info.hex };
+  g.userData = { bodyMat: bodyM, dieMat: die.material, glow, center: new THREE.Vector3(mid.x, h + 0.8, mid.z), color: info.hex };
   return g;
 }
 
@@ -397,36 +451,53 @@ export function glowTexture() {
   if (_glow) return _glow;
   _glow = canvasTex(128, 128, (c) => {
     const g = c.createRadialGradient(64, 64, 0, 64, 64, 64);
-    g.addColorStop(0, 'rgba(255,255,255,1)'); g.addColorStop(0.25, 'rgba(255,255,255,0.55)'); g.addColorStop(1, 'rgba(255,255,255,0)');
+    g.addColorStop(0, 'rgba(255,255,255,1)'); g.addColorStop(0.25, 'rgba(255,255,255,0.5)'); g.addColorStop(1, 'rgba(255,255,255,0)');
     c.fillStyle = g; c.fillRect(0, 0, 128, 128);
   });
   return _glow;
 }
 
+// زر لمسي 6×6mm حقيقي
 export function makeButton(p1, p2) {
   const g = new THREE.Group();
   const mid = p1.clone().add(p2).multiplyScalar(0.5);
-  const h = Math.max(p1.y, p2.y) + 0.5;
-  for (const p of [p1, p2]) g.add(tube([new THREE.Vector3(p.x, p.y - 0.4, p.z), new THREE.Vector3(p.x, p.y + 0.1, p.z), new THREE.Vector3(p.x, h, p.z), new THREE.Vector3((p.x + mid.x) / 2, h, (p.z + mid.z) / 2)], 0.07, M.metal(), 0));
-  const body = new THREE.Mesh(new RoundedBoxGeometry(2.4, 0.7, 2.4, 2, 0.12), M.blackPlastic()); body.position.set(mid.x, h + 0.35, mid.z); body.castShadow = true; g.add(body);
-  const plate = new THREE.Mesh(new THREE.BoxGeometry(2.3, 0.05, 2.3), M.metal()); plate.position.set(mid.x, h + 0.72, mid.z); g.add(plate);
-  const capM = new THREE.MeshStandardMaterial({ color: 0xd8262e, roughness: 0.45 });
-  const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.62, 0.62, 0.55, 24), capM); cap.position.set(mid.x, h + 1.0, mid.z); cap.castShadow = true; g.add(cap);
-  g.userData = { cap, capY: h + 1.0, center: new THREE.Vector3(mid.x, h + 1, mid.z) };
+  const h = Math.max(p1.y, p2.y) + 0.35;
+  const dir = p2.clone().sub(p1).setY(0); const ang = -Math.atan2(dir.z, dir.x);
+  for (const p of [p1, p2]) g.add(tube([new THREE.Vector3(p.x, p.y - 0.4, p.z), new THREE.Vector3(p.x, p.y + 0.1, p.z), new THREE.Vector3(p.x, h, p.z), new THREE.Vector3((p.x * 0.6 + mid.x * 0.4), h + 0.1, (p.z * 0.6 + mid.z * 0.4))], 0.07, tinned(), 0));
+  const sw = new THREE.Group();
+  const body = new THREE.Mesh(new RoundedBoxGeometry(2.36, 0.9, 2.36, 2, 0.08), mat('swbody', { color: 0x1b1c1f, roughness: 0.6 })); body.position.y = 0.45; body.castShadow = true; sw.add(body);
+  const plate = new THREE.Mesh(new THREE.BoxGeometry(2.38, 0.06, 2.38), mat('swplate', { color: 0xbfc4ca, metalness: 1, roughness: 0.3 })); plate.position.y = 0.93; sw.add(plate);
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) { const dim = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.1, 0.04, 10), mat('swdim', { color: 0x9097a0, metalness: 1, roughness: 0.4 })); dim.position.set(sx * 0.85, 0.97, sz * 0.85); sw.add(dim); }
+  const ring = new THREE.Mesh(new THREE.CylinderGeometry(0.72, 0.72, 0.12, 28), mat('swring', { color: 0x2a2b30, roughness: 0.5 })); ring.position.y = 1.0; sw.add(ring);
+  const capM = new THREE.MeshStandardMaterial({ color: 0x24252a, roughness: 0.55 });
+  const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.58, 0.55, 28), capM); cap.position.y = 1.3; cap.castShadow = true; sw.add(cap);
+  sw.position.set(mid.x, h, mid.z); sw.rotation.y = ang;
+  g.add(sw);
+  g.userData = { cap, capY: 1.3, center: new THREE.Vector3(mid.x, h + 1.2, mid.z) };
   return g;
 }
 
+// طنّان نشط مع ملصقه الشهير
 export function makeBuzzer(p1, p2) {
   const g = new THREE.Group();
   const mid = p1.clone().add(p2).multiplyScalar(0.5);
-  const h = Math.max(p1.y, p2.y) + 0.4;
-  for (const p of [p1, p2]) g.add(tube([new THREE.Vector3(p.x, p.y - 0.4, p.z), new THREE.Vector3(p.x, p.y + 0.1, p.z), new THREE.Vector3(p.x, h, p.z), new THREE.Vector3((p.x + mid.x) / 2, h + 0.1, (p.z + mid.z) / 2)], 0.06, M.metal(), 0));
-  const body = new THREE.Mesh(new THREE.CylinderGeometry(1.5, 1.5, 1.2, 32), M.blackPlastic()); body.position.set(mid.x, h + 0.6, mid.z); body.castShadow = true; g.add(body);
-  const hole = new THREE.Mesh(new THREE.CylinderGeometry(0.25, 0.25, 0.02, 12), mat('hole', { color: 0x050505 })); hole.position.set(mid.x, h + 1.21, mid.z); g.add(hole);
-  const lbl = canvasTex(128, 128, (c) => { c.fillStyle = '#fff'; c.font = 'bold 70px sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText('+', 64, 64); });
-  const plus = new THREE.Mesh(new THREE.PlaneGeometry(0.8, 0.8), new THREE.MeshBasicMaterial({ map: lbl, transparent: true }));
-  plus.rotation.x = -Math.PI / 2; const d = p1.clone().sub(mid).setY(0).normalize(); plus.position.set(mid.x + d.x * 0.9, h + 1.215, mid.z + d.z * 0.9); g.add(plus);
-  g.userData = { body, baseY: h + 0.6, center: new THREE.Vector3(mid.x, h + 1, mid.z) };
+  const h = Math.max(p1.y, p2.y) + 0.35;
+  for (const p of [p1, p2]) g.add(tube([new THREE.Vector3(p.x, p.y - 0.4, p.z), new THREE.Vector3(p.x, p.y + 0.1, p.z), new THREE.Vector3(p.x, h, p.z), new THREE.Vector3((p.x + mid.x) / 2, h + 0.1, (p.z + mid.z) / 2)], 0.06, tinned(), 0));
+  const body = new THREE.Group();
+  const bm = mat('buzz', { color: 0x161618, roughness: 0.45 });
+  const cyl = new THREE.Mesh(new THREE.CylinderGeometry(2.3, 2.3, 3.4, 40), bm); cyl.position.y = 1.7; cyl.castShadow = true; body.add(cyl);
+  const lbl = canvasTex(512, 512, (c) => {
+    c.fillStyle = '#f4f4ee'; c.beginPath(); c.arc(256, 256, 250, 0, Math.PI * 2); c.fill();
+    c.fillStyle = '#111'; c.textAlign = 'center'; c.font = 'bold 44px sans-serif';
+    c.fillText('REMOVE SEAL', 256, 200); c.fillText('AFTER', 256, 256); c.fillText('WASHING', 256, 312);
+    c.font = 'bold 70px sans-serif'; c.fillText('+', 90, 270);
+  });
+  const sticker = new THREE.Mesh(new THREE.CircleGeometry(2.05, 40), new THREE.MeshStandardMaterial({ map: lbl, roughness: 0.6 }));
+  sticker.rotation.x = -Math.PI / 2; sticker.position.y = 3.41; body.add(sticker);
+  const dp = p1.clone().sub(mid).setY(0); body.rotation.y = -Math.atan2(dp.z, dp.x) + Math.PI;
+  body.position.set(mid.x, h, mid.z);
+  g.add(body);
+  g.userData = { body, baseY: h, center: new THREE.Vector3(mid.x, h + 3, mid.z) };
   return g;
 }
 
@@ -470,22 +541,24 @@ export const WIRE_COLOR_NAMES = { red: 'أحمر', black: 'أسود', yellow: '�
 export function wireCurve(p1, p2) {
   const d = p1.distanceTo(p2);
   const lift = Math.min(9, 1.6 + d * 0.18);
-  const a = new THREE.Vector3(p1.x, p1.y + 0.9, p1.z);
-  const b = new THREE.Vector3(p2.x, p2.y + 0.9, p2.z);
+  const a = new THREE.Vector3(p1.x, p1.y + 4.2, p1.z);
+  const b = new THREE.Vector3(p2.x, p2.y + 4.2, p2.z);
   const top = Math.max(a.y, b.y) + lift;
   const m1 = a.clone().lerp(b, 0.25); m1.y = top - lift * 0.15;
   const m2 = a.clone().lerp(b, 0.75); m2.y = top - lift * 0.15;
-  return new THREE.CatmullRomCurve3([new THREE.Vector3(p1.x, p1.y + 0.35, p1.z), a, m1, m2, b, new THREE.Vector3(p2.x, p2.y + 0.35, p2.z)], false, 'centripetal');
+  return new THREE.CatmullRomCurve3([new THREE.Vector3(p1.x, p1.y + 3.2, p1.z), a, m1, m2, b, new THREE.Vector3(p2.x, p2.y + 3.2, p2.z)], false, 'centripetal');
 }
 
 export function makeWire(p1, p2, color) {
   const g = new THREE.Group();
   const curve = wireCurve(p1, p2);
-  const m = new THREE.MeshStandardMaterial({ color: WIRE_COLORS[color] ?? WIRE_COLORS.red, roughness: 0.45 });
-  const t = new THREE.Mesh(new THREE.TubeGeometry(curve, 64, 0.2, 10, false), m); t.castShadow = true; g.add(t);
+  const m = new THREE.MeshStandardMaterial({ color: WIRE_COLORS[color] ?? WIRE_COLORS.red, roughness: 0.38, metalness: 0.0 });
+  const t = new THREE.Mesh(new THREE.TubeGeometry(curve, 72, 0.2, 10, false), m); t.castShadow = true; g.add(t);
+  const housingM = mat('dupont', { color: 0x141416, roughness: 0.55 });
   for (const p of [p1, p2]) {
-    const pin = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 0.9, 8), M.metal()); pin.position.set(p.x, p.y - 0.05, p.z); g.add(pin);
-    const sleeve = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.26, 0.7, 12), M.black()); sleeve.position.set(p.x, p.y + 0.6, p.z); sleeve.castShadow = true; g.add(sleeve);
+    const pin = new THREE.Mesh(new THREE.BoxGeometry(0.16, 1.0, 0.16), mat('pinMetal', { color: 0xe3c06a, metalness: 1, roughness: 0.25 })); pin.position.set(p.x, p.y - 0.1, p.z); g.add(pin);
+    const hs = new THREE.Mesh(new RoundedBoxGeometry(0.92, 2.6, 0.92, 2, 0.08), housingM); hs.position.set(p.x, p.y + 1.7, p.z); hs.castShadow = true; g.add(hs);
+    const crimp = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.3, 0.5, 12), m); crimp.position.set(p.x, p.y + 3.15, p.z); g.add(crimp);
   }
   g.userData = { curve, mat: m, center: curve.getPoint(0.5) };
   return g;
