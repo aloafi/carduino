@@ -1,0 +1,672 @@
+// ومضة — المختبر: الطاولة، المكونات، التوصيل، والمحاكاة الحية
+import * as THREE from 'three';
+import {
+  makeBench, makeBreadboard, makeArduino, makePi, makeBattery, makeResistor, makeLED, makeButton, makeBuzzer,
+  makePot, makeLDR, makeWire, BB, ARD, PI, piPinPos, BAT, WIRE_COLORS, glowTexture,
+} from './models.js';
+import { simulate, LED_COLORS, formatI, formatOhms, COMP_NAMES, ltr } from './sim.js';
+import { PI_HEADER } from './pi.js';
+
+const PREFIX = { resistor: 'R', led: 'LED', button: 'SW', buzzer: 'BZ', pot: 'POT', ldr: 'LDR', wire: 'W' };
+const MAX_SPAN = { resistor: 9, led: 4.2, button: 4.2, buzzer: 5.2, ldr: 4.2 };
+const WIRE_CYCLE = ['red', 'black', 'yellow', 'green', 'blue', 'orange', 'white', 'purple'];
+export const ARD_POS = new THREE.Vector3(-38, 0, -1);
+export const PI_POS = new THREE.Vector3(40, 0, -1);
+export const BAT_POS = new THREE.Vector3(-41, BAT.D / 2, 22);
+
+export class Lab {
+  constructor(app) {
+    this.app = app;
+    this.scene = app.scene;
+    this.root = new THREE.Group();
+    this.scene.add(this.root);
+    this.terminals = new Map();
+    this.components = [];
+    this.objects = new Map();
+    this.occupied = new Map();
+    this.counters = {};
+    this.tool = 'select';
+    this.pending = [];
+    this.defaults = { ohms: 220, color: 'red', wireColor: 0 };
+    this.battery = { v: 9 };
+    this.light = 0.6;
+    this.showFlow = true;
+    this.result = null;
+    this.dirty = true;
+    this.history = [];
+    this.future = [];
+    this.warnKeys = new Set();
+    this.events = [];
+    this.flow = new Map();
+    this.meter = { red: null, black: null };
+    this.listeners = {};
+    this.build();
+  }
+  on(ev, fn) { (this.listeners[ev] ||= []).push(fn); }
+  emit(ev, ...a) { (this.listeners[ev] || []).forEach((f) => f(...a)); }
+
+  // ——————————————————————————— البناء
+  build() {
+    this.root.add(makeBench());
+    this.bb = makeBreadboard(); this.root.add(this.bb);
+    this.ard = makeArduino(); this.ard.position.copy(ARD_POS); this.root.add(this.ard);
+    this.pi = makePi(); this.pi.position.copy(PI_POS); this.root.add(this.pi);
+    this.bat = makeBattery(); this.bat.rotation.x = -Math.PI / 2;
+    this.batHolder = new THREE.Group(); this.batHolder.add(this.bat); this.batHolder.rotation.y = -Math.PI / 2; this.batHolder.position.copy(BAT_POS); this.root.add(this.batHolder);
+    this.root.updateMatrixWorld(true);
+
+    const T = (id, net, pos, owner, label) => this.terminals.set(id, { id, net, pos, owner, label });
+    for (let c = 1; c <= BB.cols; c++) {
+      for (const r of BB.rowsTop) T(`bb:${r}${c}`, `bb:T${c}`, new THREE.Vector3(BB.colX(c), BB.H, BB.rowZ[r]), 'bb', `${r}${c}`);
+      for (const r of BB.rowsBot) T(`bb:${r}${c}`, `bb:B${c}`, new THREE.Vector3(BB.colX(c), BB.H, BB.rowZ[r]), 'bb', `${r}${c}`);
+    }
+    const railName = { tn: 'خط السالب العلوي (−)', tp: 'خط الموجب العلوي (+)', bp: 'خط الموجب السفلي (+)', bn: 'خط السالب السفلي (−)' };
+    for (const p of BB.railPositions()) for (const k in BB.rails) T(`bb:${k}${p}`, `bb:${k.toUpperCase()}`, new THREE.Vector3(BB.railX(p), BB.H, BB.rails[k]), 'bb', railName[k]);
+
+    const ardNet = (k) => (/^GND/.test(k) ? 'ard:GND' : k === 'SDA' ? 'ard:A4' : k === 'SCL' ? 'ard:A5' : k === 'IOREF' ? 'ard:5V' : 'ard:' + k);
+    const ardLabel = (k) => (/^GND/.test(k) ? 'GND' : k === 'SDA' ? 'SDA (A4)' : k === 'SCL' ? 'SCL (A5)' : k);
+    for (const k in ARD.digital) T('ard:' + k, ardNet(k), this.ard.localToWorld(new THREE.Vector3(ARD.digital[k], ARD.top + ARD.headerH, ARD.zDig)), 'ard', 'أردوينو ' + ardLabel(k));
+    for (const k in ARD.power) T('ard:' + k, ardNet(k), this.ard.localToWorld(new THREE.Vector3(ARD.power[k], ARD.top + ARD.headerH, ARD.zPow)), 'ard', 'أردوينو ' + ardLabel(k));
+    for (let n = 1; n <= 40; n++) {
+      const p = piPinPos(n); const name = PI_HEADER[n - 1];
+      T('pi:' + n, 'pi:' + name, this.pi.localToWorld(new THREE.Vector3(p.x, PI.top + 1.4, p.z)), 'pi', `راسبيري: دبوس ${n} — ${name}`);
+    }
+    T('bat:+', 'bat:+', this.bat.localToWorld(new THREE.Vector3(BAT.plusX, BAT.H + 1.0, 0)), 'bat', 'البطارية (+)');
+    T('bat:-', 'bat:-', this.bat.localToWorld(new THREE.Vector3(BAT.minusX, BAT.H + 1.0, 0)), 'bat', 'البطارية (−)');
+    this.termList = [...this.terminals.values()];
+    this.piGpioNets = [];
+    PI_HEADER.forEach((n) => { if (/^GPIO/.test(n)) this.piGpioNets.push(['pi:' + n, n]); });
+    this.piGpioNets = [...new Map(this.piGpioNets).entries()];
+
+    // مؤشرات
+    this.hoverRing = new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.08, 8, 24), new THREE.MeshBasicMaterial({ color: 0x35f0a0 }));
+    this.hoverRing.rotation.x = Math.PI / 2; this.hoverRing.visible = false; this.root.add(this.hoverRing);
+    this.netDots = new THREE.InstancedMesh(new THREE.CircleGeometry(0.3, 16), new THREE.MeshBasicMaterial({ color: 0x35f0a0, transparent: true, opacity: 0.55, depthWrite: false }), 80);
+    this.netDots.count = 0; this.netDots.frustumCulled = false; this.root.add(this.netDots);
+    this.pendingRing = this.hoverRing.clone(); this.pendingRing.material = new THREE.MeshBasicMaterial({ color: 0xffc23a }); this.root.add(this.pendingRing); this.pendingRing.visible = false;
+    this.preview = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]), new THREE.LineDashedMaterial({ color: 0xffc23a, dashSize: 0.6, gapSize: 0.4 }));
+    this.preview.visible = false; this.root.add(this.preview);
+    this.selBox = new THREE.BoxHelper(undefined, 0xffd84a); this.selBox.visible = false; this.root.add(this.selBox);
+    const probe = (c) => { const m = new THREE.Mesh(new THREE.ConeGeometry(0.35, 2.2, 12), new THREE.MeshStandardMaterial({ color: c, emissive: c, emissiveIntensity: 0.4 })); m.rotation.x = Math.PI; m.visible = false; this.root.add(m); return m; };
+    this.probeR = probe(0xff3030); this.probeB = probe(0x222222);
+    // أضواء مشتركة لأقوى الـLEDs
+    this.ledLights = [0, 1, 2, 3].map(() => { const l = new THREE.PointLight(0xffffff, 0, 16, 2); this.root.add(l); return l; });
+    this.smoke = [];
+  }
+
+  // ——————————————————————————— المصادر
+  sources() {
+    const s = [];
+    const rt = this.app.arduinoRT, prt = this.app.piRT;
+    s.push({ id: 'ard5V', p: 'ard:5V', n: 'ard:GND', v: 5, r: 0.15, kind: 'rail', label: 'منفذ 5V في الأردوينو', limit: 0.5 });
+    s.push({ id: 'ard3V3', p: 'ard:3V3', n: 'ard:GND', v: 3.3, r: 1.5, kind: 'rail', label: 'منفذ 3.3V في الأردوينو', limit: 0.15 });
+    if (rt) rt.pins.forEach((p, i) => {
+      const net = i >= 14 ? 'ard:A' + (i - 14) : 'ard:D' + i;
+      const name = i >= 14 ? 'A' + (i - 14) : 'D' + i;
+      if (p.mode === 'OUTPUT') s.push({ id: 'ardpin' + i, p: net, n: 'ard:GND', v: 5, r: 25, duty: p.value ? p.duty : 0, kind: 'pin', board: 'ard', label: `منفذ ${name}`, limit: 0.04, ...(p.value ? {} : { v: 0, duty: null }) });
+      else if (p.mode === 'INPUT_PULLUP') s.push({ id: 'ardpu' + i, p: net, n: 'ard:GND', v: 5, r: 35000, kind: 'pullup', label: name });
+    });
+    s.push({ id: 'pi3V3', p: 'pi:3V3', n: 'pi:GND', v: 3.3, r: 0.4, kind: 'rail', label: 'منفذ 3.3V في الراسبيري', limit: 0.8 });
+    s.push({ id: 'pi5V', p: 'pi:5V', n: 'pi:GND', v: 5.1, r: 0.15, kind: 'rail', label: 'منفذ 5V في الراسبيري', limit: 2.0 });
+    if (prt) for (const b in prt.pins) {
+      const p = prt.pins[b]; const net = 'pi:GPIO' + b;
+      if (p.mode === 'OUT') s.push({ id: 'pipin' + b, p: net, n: 'pi:GND', v: p.value ? 3.3 : 0, r: 45, duty: p.value ? p.duty : null, kind: 'pin', board: 'pi', label: `GPIO${b}`, limit: 0.016 });
+      else if (p.pull === 'UP') s.push({ id: 'pipu' + b, p: net, n: 'pi:GND', v: 3.3, r: 50000, kind: 'pullup', label: 'GPIO' + b });
+      else if (p.pull === 'DOWN') s.push({ id: 'pipd' + b, p: net, n: 'pi:GND', v: 0, r: 50000, kind: 'pullup', label: 'GPIO' + b });
+    }
+    s.push({ id: 'bat', p: 'bat:+', n: 'bat:-', v: this.battery.v, r: 1.5, kind: 'battery', label: `البطارية ${this.battery.v}V`, limit: 1.2 });
+    return s;
+  }
+  netOf = (t) => this.terminals.get(t)?.net ?? t;
+
+  // ——————————————————————————— المحاكاة
+  runSim() {
+    const srcs = this.sources();
+    const hint = this.result?.diodeOn || {};
+    const r = simulate(this.components, this.netOf, srcs, { light: this.light, piGpioNets: this.piGpioNets }, hint);
+    this.result = r; this.srcList = srcs;
+    this.dirty = false;
+    // مجموعات الاتصال للمرجع الأرضي
+    const parent = new Map();
+    const f = (x) => { while (parent.has(x) && parent.get(x) !== x) x = parent.get(x); return x; };
+    const u = (a, b) => { const A = f(a), B = f(b); if (A !== B) parent.set(A, B); if (!parent.has(B)) parent.set(B, B); };
+    for (const c of this.components) {
+      if (c.burned && c.type !== 'wire') continue;
+      if (c.type === 'button' && !c.props.pressed) continue;
+      if ((c.type === 'led' || c.type === 'buzzer') && !r.diodeOn?.[c.id]) continue;
+      for (let i = 1; i < c.t.length; i++) u(this.netOf(c.t[0]), this.netOf(c.t[i]));
+    }
+    for (const s of srcs) u(s.p, s.n);
+    this.groupOf = f;
+    // أصفر قراءات العُقد العائمة (بقايا عددية بلا معنى فيزيائي)
+    for (const c of this.components) {
+      const st = r.comp[c.id]; if (!st) continue;
+      if (c.t.some((t) => !this.refNet(this.netOf(t)))) { st.v = 0; st.floating = true; }
+    }
+    for (const e of r.events) this.burn(e.id);
+    if (r.events.length) return this.runSim();
+    this.applyVisuals();
+    this.handleWarnings(r.warnings);
+    this.emit('sim', r);
+  }
+  ensureSim() { if (this.dirty) this.runSim(); }
+  refNet(net) {
+    const g = this.groupOf?.(net);
+    for (const gnd of ['ard:GND', 'pi:GND', 'bat:-']) if (this.groupOf?.(gnd) === g) return gnd;
+    return null;
+  }
+  voltageAt(net) {
+    if (!this.result) return null;
+    const ref = this.refNet(net);
+    if (!ref) return null;
+    return (this.result.V.get(net) ?? 0) - (this.result.V.get(ref) ?? 0);
+  }
+  // هل المنفذ عائم؟ (بحث في الرسم البياني عن مسار موصل لمصدر)
+  isFloating(net, selfSrcId) {
+    const adj = new Map();
+    const add = (a, b) => { (adj.get(a) || adj.set(a, []).get(a)).push(b); (adj.get(b) || adj.set(b, []).get(b)).push(a); };
+    for (const c of this.components) {
+      if (c.burned && c.type !== 'wire') continue;
+      if (c.type === 'button' && !c.props.pressed) continue;
+      if ((c.type === 'led' || c.type === 'buzzer') && !this.result?.diodeOn?.[c.id]) continue;
+      const n = c.t.map(this.netOf);
+      for (let i = 1; i < n.length; i++) add(n[0], n[i]);
+    }
+    const srcNets = new Set();
+    for (const s of this.srcList || []) if (s.id !== selfSrcId) { srcNets.add(s.p); srcNets.add(s.n); }
+    const seen = new Set([net]); const q = [net];
+    while (q.length) { const x = q.shift(); if (srcNets.has(x)) return false; for (const y of adj.get(x) || []) if (!seen.has(y)) { seen.add(y); q.push(y); } }
+    return true;
+  }
+  readArduinoPin(i) {
+    this.ensureSim();
+    const net = i >= 14 ? 'ard:A' + (i - 14) : 'ard:D' + i;
+    const pin = this.app.arduinoRT.pins[i];
+    const floating = pin.mode === 'INPUT' && this.isFloating(net, null);
+    if (floating && !this._floatWarned) { this._floatWarned = true; this.emit('toast', `المنفذ ${i >= 14 ? 'A' + (i - 14) : 'D' + i} عائم (Floating) — قراءته عشوائية! استخدم INPUT_PULLUP أو مقاومة سحب 10kΩ.`, 'warn', { code: 'FLOATING', pin: i }); }
+    const v = (this.result.V.get(net) ?? 0) - (this.result.V.get('ard:GND') ?? 0);
+    return { v, floating };
+  }
+  readPiPin(b) {
+    this.ensureSim();
+    const net = 'pi:GPIO' + b;
+    const pin = this.app.piRT.pins[b] || { pull: 'OFF', mode: 'IN' };
+    const floating = pin.pull === 'OFF' && this.isFloating(net, null);
+    if (floating && !this._pfloatWarned) { this._pfloatWarned = true; this.emit('toast', `GPIO${b} عائم — اضبط pull_up_down=GPIO.PUD_UP أو استخدم Button من gpiozero.`, 'warn', { code: 'FLOATING' }); }
+    const v = (this.result.V.get(net) ?? 0) - (this.result.V.get('pi:GND') ?? 0);
+    return { v, floating };
+  }
+
+  handleWarnings(ws) {
+    const keys = new Set(ws.map((w) => w.code + ':' + w.id));
+    for (const w of ws) {
+      const k = w.code + ':' + w.id;
+      if (!this.warnKeys.has(k)) { this.emit('toast', w.msg, w.level === 'danger' ? 'danger' : w.level === 'info' ? 'info' : 'warn', w); this.log({ type: 'warning', code: w.code, msg: w.msg }); }
+    }
+    this.warnKeys = keys;
+    this.emit('warnings', ws);
+  }
+  log(e) { e.t = Date.now(); this.events.push(e); if (this.events.length > 40) this.events.shift(); }
+
+  burn(id) {
+    const c = this.components.find((x) => x.id === id);
+    if (!c || c.burned) return;
+    c.burned = true;
+    const o = this.objects.get(id);
+    const center = o?.userData.center || new THREE.Vector3();
+    this.puff(center, 14);
+    const pk = this.result?.comp?.[id]?.peak || 0;
+    let msg;
+    if (c.type === 'led') {
+      const vf = LED_COLORS[c.props.color].vf;
+      msg = `💥 احترق ${id}! مر فيه ${formatI(pk)} والحد الأقصى ~20mA. الحل: مقاومة على التوالي، قيمتها ${ltr(`R = (V − ${vf}) ÷ 0.015`)}.`;
+    } else msg = `💥 احترقت ${id} — القدرة تجاوزت تحمّلها. استخدم قيمة أكبر أو مقاومة بقدرة أعلى.`;
+    this.emit('toast', msg, 'danger', { code: 'BURN', id });
+    this.log({ type: 'burn', id, comp: c.type, peak_mA: +(pk * 1000).toFixed(1) });
+    this.emit('burn', c);
+    this.rebuild(c);
+  }
+
+  // ——————————————————————————— المكونات
+  nextId(type) {
+    const p = PREFIX[type];
+    let n = (this.counters[type] || 0) + 1;
+    while (this.components.some((c) => c.id === p + n)) n++;
+    this.counters[type] = n;
+    return p + n;
+  }
+  snapshot() { return JSON.stringify({ components: this.components, battery: this.battery, light: this.light }); }
+  pushHistory() { this.history.push(this.snapshot()); if (this.history.length > 60) this.history.shift(); this.future = []; }
+  undo() { if (!this.history.length) return; this.future.push(this.snapshot()); this.load(JSON.parse(this.history.pop()), false); }
+  redo() { if (!this.future.length) return; this.history.push(this.snapshot()); this.load(JSON.parse(this.future.pop()), false); }
+
+  validate(type, t) {
+    for (const id of t) {
+      if (!this.terminals.has(id)) return 'نقطة توصيل غير موجودة';
+      if (this.occupied.has(id)) return `الفتحة ${this.terminals.get(id).label} مشغولة بـ ${this.occupied.get(id)}`;
+    }
+    if (new Set(t).size !== t.length) return 'اختر نقطتين مختلفتين';
+    if (type !== 'wire') {
+      if (t.some((id) => !id.startsWith('bb:'))) return 'ركّب القطع على البريدبورد، واستخدم الأسلاك للتوصيل مع الأردوينو أو الراسبيري أو البطارية';
+      if (MAX_SPAN[type]) {
+        const d = this.terminals.get(t[0]).pos.distanceTo(this.terminals.get(t[1]).pos);
+        if (d > MAX_SPAN[type]) return `أطراف ${COMP_NAMES[type]} ما تمتد لهذه المسافة — قرّب النقطتين (حد أقصى ${Math.floor(MAX_SPAN[type])} فتحات)`;
+      }
+    }
+    return null;
+  }
+  add(type, t, props = {}, opts = {}) {
+    const err = this.validate(type, t);
+    if (err) { this.emit('toast', err, 'warn'); return null; }
+    if (opts.history !== false) this.pushHistory();
+    const c = { id: opts.id || this.nextId(type), type, t, props: { ...props }, burned: false };
+    if (type === 'resistor') c.props.ohms ??= this.defaults.ohms;
+    if (type === 'led') c.props.color ??= this.defaults.color;
+    if (type === 'pot') { c.props.ohms ??= 10000; c.props.pos ??= 0.5; }
+    if (type === 'wire') c.props.color ??= WIRE_CYCLE[this.defaults.wireColor++ % WIRE_CYCLE.length];
+    if (type === 'button') c.props.pressed = false;
+    this.components.push(c);
+    t.forEach((id) => this.occupied.set(id, c.id));
+    this.rebuild(c);
+    this.dirty = true;
+    this.log({ type: 'add', id: c.id, what: COMP_NAMES[type], at: t.map((x) => this.terminals.get(x).label).join(' ↔ ') });
+    this.emit('change');
+    return c;
+  }
+  remove(id, history = true) {
+    const i = this.components.findIndex((c) => c.id === id);
+    if (i < 0) return;
+    if (history) this.pushHistory();
+    const c = this.components[i];
+    this.components.splice(i, 1);
+    c.t.forEach((t) => this.occupied.delete(t));
+    this.disposeObj(id);
+    if (this.selected === id) this.select(null);
+    this.dirty = true;
+    this.log({ type: 'remove', id });
+    this.emit('change');
+  }
+  update(id, props, history = true) {
+    const c = this.components.find((x) => x.id === id);
+    if (!c) return;
+    if (history) this.pushHistory();
+    Object.assign(c.props, props);
+    if ('ohms' in props || 'color' in props) c.burned = false;
+    this.rebuild(c);
+    this.dirty = true;
+    this.emit('change');
+  }
+  repair(id) { const c = this.components.find((x) => x.id === id); if (c) { this.pushHistory(); c.burned = false; this.rebuild(c); this.dirty = true; this.emit('change'); } }
+  disposeObj(id) {
+    const o = this.objects.get(id);
+    if (o) { this.root.remove(o); o.traverse((x) => { x.geometry?.dispose?.(); }); this.objects.delete(id); }
+    const f = this.flow.get(id); if (f) { this.root.remove(f.mesh); f.mesh.geometry.dispose(); this.flow.delete(id); }
+  }
+  rebuild(c) {
+    this.disposeObj(c.id);
+    const P = c.t.map((t) => this.terminals.get(t).pos.clone());
+    let o;
+    switch (c.type) {
+      case 'resistor': o = makeResistor(P[0], P[1], c.props.ohms); break;
+      case 'led': o = makeLED(P[0], P[1], c.props.color); break;
+      case 'button': o = makeButton(P[0], P[1]); break;
+      case 'buzzer': o = makeBuzzer(P[0], P[1]); break;
+      case 'pot': o = makePot(P, c.props.pos); break;
+      case 'ldr': o = makeLDR(P[0], P[1]); break;
+      case 'wire': o = makeWire(P[0], P[1], c.props.color); break;
+    }
+    o.userData.compId = c.id;
+    o.traverse((x) => (x.userData.compId = c.id));
+    if (c.burned) {
+      if (c.type === 'led') { o.userData.bodyMat.color.set(0x2a2420); o.userData.bodyMat.opacity = 1; o.userData.bodyMat.emissiveIntensity = 0; }
+      if (c.type === 'resistor') o.userData.bodyMat.color.set(0x2b2016);
+    }
+    if (c.type === 'button' && c.props.pressed) o.userData.cap.position.y = o.userData.capY - 0.25;
+    this.root.add(o);
+    this.objects.set(c.id, o);
+    if (c.type === 'wire') {
+      const mesh = new THREE.InstancedMesh(new THREE.SphereGeometry(0.17, 8, 6), new THREE.MeshBasicMaterial({ color: 0xfff3a0, transparent: true, opacity: 0.95 }), 8);
+      mesh.count = 0; mesh.frustumCulled = false; this.root.add(mesh);
+      this.flow.set(c.id, { mesh, curve: o.userData.curve, phase: Math.random(), speed: 0 });
+    }
+    if (this.selected === c.id) this.select(c.id);
+  }
+  clear() { this.pushHistory(); for (const c of [...this.components]) this.remove(c.id, false); this.counters = {}; this.emit('change'); }
+  load(data, history = true) {
+    if (history) this.pushHistory();
+    for (const c of [...this.components]) { this.components.splice(0); this.disposeObj(c.id); }
+    this.components = []; this.occupied.clear(); this.counters = {};
+    this.select(null);
+    if (data.battery) this.setBattery(data.battery.v, false);
+    if (data.light != null) this.light = data.light;
+    for (const c of data.components || []) {
+      const cc = { ...c, props: { ...c.props } };
+      if (c.t.some((t) => !this.terminals.has(t) || this.occupied.has(t))) continue;
+      this.components.push(cc); cc.t.forEach((t) => this.occupied.set(t, cc.id)); this.rebuild(cc);
+    }
+    this.dirty = true;
+    this.emit('change');
+  }
+  setBattery(v, history = true) { if (history) this.pushHistory(); this.battery.v = v; this.bat.userData.setLabel(v); this.dirty = true; this.emit('change'); }
+
+  // ——————————————————————————— التفاعل
+  setTool(t) {
+    this.tool = t; this.pending = []; this.pendingRing.visible = false; this.preview.visible = false;
+    if (t !== 'meter') { this.probeR.visible = this.probeB.visible = false; this.meter = { red: null, black: null }; this.emit('meter', null); }
+    this.emit('tool', t);
+  }
+  screenPos(v) {
+    const p = v.clone().project(this.app.camera);
+    const r = this.app.renderer.domElement.getBoundingClientRect();
+    return { x: (p.x + 1) / 2 * r.width, y: (1 - p.y) / 2 * r.height, z: p.z };
+  }
+  pickTerminal(x, y, touch) {
+    const R = touch ? 34 : 22;
+    let best = null, bd = R * R;
+    for (const t of this.termList) {
+      const s = this.screenPos(t.pos);
+      if (s.z > 1) continue;
+      const d = (s.x - x) ** 2 + (s.y - y) ** 2;
+      if (d < bd) { bd = d; best = t; }
+    }
+    return best;
+  }
+  pickComponent(x, y) {
+    const r = this.app.renderer.domElement.getBoundingClientRect();
+    const v = new THREE.Vector2((x / r.width) * 2 - 1, -(y / r.height) * 2 + 1);
+    const rc = new THREE.Raycaster(); rc.setFromCamera(v, this.app.camera);
+    const objs = [...this.objects.values(), this.ard, this.pi, this.bat];
+    const hits = rc.intersectObjects(objs, true);
+    for (const h of hits) {
+      let o = h.object;
+      while (o) { if (o.userData.compId) return { comp: o.userData.compId }; if (o === this.ard) return { board: 'arduino' }; if (o === this.pi) return { board: 'pi' }; if (o === this.bat) return { board: 'battery' }; o = o.parent; }
+    }
+    return null;
+  }
+  hover(x, y, touch) {
+    const placing = this.tool !== 'select';
+    const t = this.pickTerminal(x, y, touch);
+    this.hoverT = t;
+    if (t) {
+      this.hoverRing.visible = true; this.hoverRing.position.copy(t.pos).add(new THREE.Vector3(0, 0.06, 0));
+      // إظهار النقاط المتصلة
+      const same = this.termList.filter((o) => o.net === t.net && o.owner === 'bb');
+      const m = new THREE.Matrix4(); const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(-Math.PI / 2, 0, 0));
+      this.netDots.count = 0;
+      same.slice(0, 80).forEach((o, i) => { m.compose(o.pos.clone().add(new THREE.Vector3(0, 0.04, 0)), q, new THREE.Vector3(1, 1, 1)); this.netDots.setMatrixAt(i, m); this.netDots.count = i + 1; });
+      this.netDots.instanceMatrix.needsUpdate = true;
+    } else { this.hoverRing.visible = false; this.netDots.count = 0; }
+    if (placing && this.pending.length && t) {
+      const a = this.terminals.get(this.pending[0]).pos;
+      this.preview.geometry.setFromPoints([a.clone().setY(a.y + 0.3), t.pos.clone().setY(t.pos.y + 0.3)]);
+      this.preview.computeLineDistances(); this.preview.visible = true;
+    } else this.preview.visible = false;
+    return t;
+  }
+  tooltipFor(t) {
+    if (!t) return null;
+    const v = this.voltageAt(t.net);
+    let s = t.owner === 'bb' && /^bb:[a-j]/.test(t.id) ? `فتحة ${t.label} — العمود ${t.label.slice(1)} (${/^bb:[a-e]/.test(t.id) ? 'a–e' : 'f–j'}) متصل` : t.label;
+    if (this.occupied.has(t.id)) s += ` • ${this.occupied.get(t.id)}`;
+    if (v != null && Math.abs(v) > 0.005) s += ` • ${v.toFixed(2)}V`;
+    return s;
+  }
+  click(x, y, touch) {
+    if (this.tool === 'select') {
+      const hit = this.pickComponent(x, y);
+      if (hit?.comp) this.select(hit.comp);
+      else if (hit?.board) this.select(null, hit.board);
+      else this.select(null);
+      return;
+    }
+    const t = this.pickTerminal(x, y, touch);
+    if (!t) { if (this.pending.length) { this.pending = []; this.pendingRing.visible = false; this.emit('hint'); } return; }
+    if (this.tool === 'meter') {
+      if (!this.meter.red || this.meter.black) { this.meter = { red: t.id, black: null }; }
+      else this.meter.black = t.id;
+      this.updateProbes(); return;
+    }
+    if (this.tool === 'pot') {
+      const m = t.id.match(/^bb:([a-j])(\d+)$/);
+      if (!m) return this.emit('toast', 'ركّب المقاومة المتغيرة في المنطقة الرئيسية للبريدبورد', 'warn');
+      const c = +m[2]; if (c > 28) return this.emit('toast', 'ما فيه مكان لثلاث أرجل هنا — اختر عموداً أبعد عن الطرف', 'warn');
+      this.add('pot', [0, 1, 2].map((k) => `bb:${m[1]}${c + k}`));
+      return;
+    }
+    if (!this.pending.length) {
+      if (this.occupied.has(t.id)) return this.emit('toast', `الفتحة مشغولة بـ ${this.occupied.get(t.id)}`, 'warn');
+      this.pending = [t.id]; this.pendingRing.visible = true; this.pendingRing.position.copy(t.pos).add(new THREE.Vector3(0, 0.07, 0));
+      this.emit('hint', 2);
+    } else {
+      if (t.id === this.pending[0]) { this.pending = []; this.pendingRing.visible = false; this.emit('hint'); return; }
+      const ids = [this.pending[0], t.id];
+      this.pending = []; this.pendingRing.visible = false; this.preview.visible = false;
+      this.add(this.tool, ids);
+      this.emit('hint');
+    }
+  }
+  updateProbes() {
+    const { red, black } = this.meter;
+    this.probeR.visible = !!red; this.probeB.visible = !!black;
+    if (red) this.probeR.position.copy(this.terminals.get(red).pos).add(new THREE.Vector3(0, 1.3, 0));
+    if (black) this.probeB.position.copy(this.terminals.get(black).pos).add(new THREE.Vector3(0, 1.3, 0));
+    this.emit('meter', this.meterReading());
+  }
+  meterReading() {
+    const { red, black } = this.meter;
+    if (!red) return null;
+    const out = { red: this.terminals.get(red).label, black: black ? this.terminals.get(black).label : null, v: null };
+    if (black && this.result) {
+      const a = this.netOf(red), b = this.netOf(black);
+      if (this.groupOf(a) !== this.groupOf(b)) out.v = 0, out.open = true;
+      else out.v = (this.result.V.get(a) ?? 0) - (this.result.V.get(b) ?? 0);
+    }
+    return out;
+  }
+  select(id, board) {
+    this.selected = id;
+    if (id && this.objects.get(id)) { this.selBox.setFromObject(this.objects.get(id)); this.selBox.visible = true; }
+    else this.selBox.visible = false;
+    this.emit('select', id ? this.components.find((c) => c.id === id) : null, board);
+  }
+  pressAt(x, y) {
+    if (this.tool !== 'select') return false;
+    const hit = this.pickComponent(x, y);
+    const c = hit?.comp && this.components.find((k) => k.id === hit.comp);
+    if (c?.type === 'button') { this.setPressed(c, true); return c; }
+    return false;
+  }
+  setPressed(c, v) {
+    c.props.pressed = v;
+    const o = this.objects.get(c.id);
+    if (o) o.userData.cap.position.y = o.userData.capY - (v ? 0.25 : 0);
+    this.dirty = true;
+    this.log({ type: v ? 'press' : 'release', id: c.id });
+    this.emit('press', c, v);
+  }
+
+  // ——————————————————————————— المؤثرات
+  puff(pos, n = 8, color = 0x888888) {
+    for (let i = 0; i < n; i++) {
+      const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTexture(), color, transparent: true, opacity: 0.6, depthWrite: false }));
+      s.position.copy(pos).add(new THREE.Vector3((Math.random() - 0.5) * 0.8, Math.random() * 0.5, (Math.random() - 0.5) * 0.8));
+      s.scale.setScalar(1 + Math.random());
+      s.userData = { vy: 1.5 + Math.random() * 1.5, vx: (Math.random() - 0.5) * 0.6, life: 1.6 + Math.random() };
+      this.root.add(s); this.smoke.push(s);
+    }
+  }
+  applyVisuals() {
+    const r = this.result; if (!r) return;
+    const leds = [];
+    for (const c of this.components) {
+      const o = this.objects.get(c.id); const st = r.comp[c.id]; if (!o || !st) continue;
+      if (c.type === 'led' && !c.burned) {
+        const b = st.brightness;
+        o.userData.bodyMat.emissiveIntensity = b * 2.6;
+        o.userData.glow.material.opacity = Math.min(0.95, b * 0.8);
+        o.userData.glow.scale.setScalar(3 + b * 4);
+        if (b > 0.03) leds.push({ b, pos: o.userData.center, color: o.userData.color });
+      }
+      if (c.type === 'resistor' && !c.burned) {
+        const hot = Math.min(1, Math.max(0, (st.p - 0.15) / 0.6));
+        o.userData.bodyMat.emissive?.setRGB(hot * 0.9, hot * 0.25, 0);
+      }
+      if (c.type === 'wire') { const f = this.flow.get(c.id); if (f) f.speed = Math.abs(st.i) < 0.0004 ? 0 : Math.sign(st.i) * Math.min(0.7, 0.06 + Math.abs(st.i) * 6); }
+    }
+    leds.sort((a, b) => b.b - a.b);
+    this.ledLights.forEach((l, i) => { const L = leds[i]; if (L) { l.intensity = L.b * 40; l.color.set(L.color); l.position.copy(L.pos).add(new THREE.Vector3(0, 1.2, 0)); } else l.intensity = 0; });
+    // LED اللوحة
+    const v13 = (r.V.get('ard:D13') ?? 0) - (r.V.get('ard:GND') ?? 0);
+    this.ard.userData.ledL.emissiveIntensity = v13 > 2.5 ? 2.5 : v13 > 0.5 ? v13 / 2 : 0;
+    // الطنان
+    const buzz = this.components.find((c) => c.type === 'buzzer' && r.comp[c.id]?.active);
+    let freq = 2400;
+    const rt = this.app.arduinoRT; const tp = rt?.pins.find((p) => p.tone);
+    if (tp) freq = tp.tone;
+    this.emit('buzz', buzz ? { freq, level: Math.min(1, r.comp[buzz.id].i / 0.02) } : null);
+    if (this.meter.red) this.emit('meter', this.meterReading());
+  }
+  frame(dt, t) {
+    if (this.dirty) this.runSim();
+    for (const [id, f] of this.flow) {
+      if (!this.showFlow || !f.speed) { f.mesh.count = 0; continue; }
+      f.phase = (f.phase + f.speed * dt + 1) % 1;
+      const m = new THREE.Matrix4(); const N = 8;
+      for (let i = 0; i < N; i++) { m.makeTranslation(f.curve.getPointAt((f.phase + i / N) % 1)); f.mesh.setMatrixAt(i, m); }
+      f.mesh.count = N; f.mesh.instanceMatrix.needsUpdate = true;
+    }
+    for (let i = this.smoke.length - 1; i >= 0; i--) {
+      const s = this.smoke[i]; const u = s.userData;
+      u.life -= dt; s.position.y += u.vy * dt; s.position.x += u.vx * dt; s.scale.multiplyScalar(1 + dt * 0.8);
+      s.material.opacity = Math.max(0, u.life * 0.35);
+      if (u.life <= 0) { this.root.remove(s); s.material.dispose(); this.smoke.splice(i, 1); }
+    }
+    for (const c of this.components) if (c.type === 'buzzer' && this.result?.comp[c.id]?.active) { const o = this.objects.get(c.id); o.userData.body.position.y = o.userData.baseY + Math.sin(t * 90) * 0.03; }
+    if (this.selected && this.selBox.visible) this.selBox.update();
+    if (this.app.piRT?.running) this.pi.userData.ledAct.emissiveIntensity = Math.random() < 0.2 ? 2 : 0.2; else this.pi.userData.ledAct.emissiveIntensity = 0;
+    this.ard.userData.ledTX.emissiveIntensity = Math.max(0, this.ard.userData.ledTX.emissiveIntensity - dt * 12);
+  }
+
+  // ——————————————————————————— وصف للمساعد الذكي
+  describe() {
+    const r = this.result;
+    const lines = [];
+    const L = (t) => this.terminals.get(t).label;
+    lines.push(`البطارية: ${this.battery.v}V. الإضاءة المحيطة (للـLDR): ${(this.light * 100).toFixed(0)}%.`);
+    if (!this.components.length) lines.push('لا توجد قطع على الطاولة.');
+    for (const c of this.components) {
+      const st = r?.comp[c.id] || {};
+      let d = `- ${c.id} (${COMP_NAMES[c.type]}`;
+      if (c.type === 'resistor') d += ` ${formatOhms(c.props.ohms)}`;
+      if (c.type === 'led') d += ` ${LED_COLORS[c.props.color].name}, Vf≈${LED_COLORS[c.props.color].vf}V`;
+      if (c.type === 'pot') d += ` ${formatOhms(c.props.ohms)} موضع ${(c.props.pos * 100).toFixed(0)}%`;
+      if (c.type === 'button') d += c.props.pressed ? ' مضغوط' : ' غير مضغوط';
+      d += ')';
+      if (c.type === 'led') d += ` الأنود(+)=${L(c.t[0])}، الكاثود(−)=${L(c.t[1])}`;
+      else if (c.type === 'buzzer') d += ` الموجب=${L(c.t[0])}، السالب=${L(c.t[1])}`;
+      else if (c.type === 'pot') d += ` الأطراف: ${L(c.t[0])} | الأوسط(Wiper)=${L(c.t[1])} | ${L(c.t[2])}`;
+      else d += ` بين ${L(c.t[0])} و ${L(c.t[1])}`;
+      if (c.burned) d += ' — محترقة!';
+      else if (c.type !== 'wire') d += ` | تيار ${formatI(st.i || 0)}، ${st.floating ? 'طرف عائم (غير موصول بمسار مغلق لمصدر)' : `جهد ${(st.v || 0).toFixed(2)}V`}${c.type === 'led' ? (st.active ? '، مضيء' : '، مطفأ') : ''}`;
+      else if (Math.abs(st.i || 0) > 1e-4) d += ` | تيار ${formatI(st.i)}`;
+      lines.push(d);
+    }
+    // الشبكات المستخدمة
+    const nets = new Map();
+    for (const c of this.components) c.t.forEach((t, i) => { const n = this.netOf(t); (nets.get(n) || nets.set(n, []).get(n)).push(`${c.id}${c.t.length > 1 ? '[' + (i + 1) + ']' : ''}`); });
+    lines.push('\nالعُقد الكهربائية (ما هو متصل ببعض):');
+    for (const [n, list] of nets) {
+      const v = this.voltageAt(n);
+      lines.push(`  • ${netLabel(n)}: ${list.join('، ')}${v != null ? ` — ${v.toFixed(2)}V` : ' — عائمة (بدون مسار لمصدر)'}${list.length === 1 && n.startsWith('bb:') ? ' ⚠ طرف معلّق غير متصل بشيء' : ''}`);
+    }
+    if (r?.warnings.length) { lines.push('\nتنبيهات المحاكي الحالية:'); r.warnings.forEach((w) => lines.push('  ! ' + w.msg)); }
+    const ev = this.events.slice(-12).map((e) => `${new Date(e.t).toLocaleTimeString('en-GB')} ${e.type} ${e.id || ''} ${e.msg || e.what || ''} ${e.at || ''} ${e.peak_mA ? e.peak_mA + 'mA' : ''}`);
+    if (ev.length) lines.push('\nآخر الأحداث:\n' + ev.join('\n'));
+    return lines.join('\n');
+  }
+}
+
+export function netLabel(n) {
+  let m;
+  if ((m = n.match(/^bb:T(\d+)$/))) return `عمود ${m[1]} (a–e)`;
+  if ((m = n.match(/^bb:B(\d+)$/))) return `عمود ${m[1]} (f–j)`;
+  const rails = { 'bb:TN': 'خط السالب العلوي', 'bb:TP': 'خط الموجب العلوي', 'bb:BP': 'خط الموجب السفلي', 'bb:BN': 'خط السالب السفلي' };
+  if (rails[n]) return rails[n];
+  if (n.startsWith('ard:')) return 'أردوينو ' + n.slice(4);
+  if (n.startsWith('pi:')) return 'راسبيري ' + n.slice(3);
+  if (n === 'bat:+') return 'البطارية +'; if (n === 'bat:-') return 'البطارية −';
+  return n;
+}
+
+export const EXAMPLES = {
+  battery: { name: 'LED مع بطارية', data: { battery: { v: 9 }, components: [
+    { id: 'W1', type: 'wire', t: ['bat:+', 'bb:bp1'], props: { color: 'red' } },
+    { id: 'W2', type: 'wire', t: ['bat:-', 'bb:bn1'], props: { color: 'black' } },
+    { id: 'W3', type: 'wire', t: ['bb:bp6', 'bb:j8'], props: { color: 'red' } },
+    { id: 'R1', type: 'resistor', t: ['bb:g8', 'bb:g12'], props: { ohms: 470 } },
+    { id: 'LED1', type: 'led', t: ['bb:f12', 'bb:f13'], props: { color: 'red' } },
+    { id: 'W4', type: 'wire', t: ['bb:j13', 'bb:bn12'], props: { color: 'black' } },
+  ] } },
+  arduinoBlink: { name: 'أردوينو: وميض', code: 'blink', data: { components: [
+    { id: 'W1', type: 'wire', t: ['ard:D13', 'bb:a6'], props: { color: 'yellow' } },
+    { id: 'R1', type: 'resistor', t: ['bb:c6', 'bb:c10'], props: { ohms: 220 } },
+    { id: 'LED1', type: 'led', t: ['bb:d10', 'bb:d11'], props: { color: 'green' } },
+    { id: 'W2', type: 'wire', t: ['bb:a11', 'bb:tn9'], props: { color: 'black' } },
+    { id: 'W3', type: 'wire', t: ['ard:GND1', 'bb:tn1'], props: { color: 'black' } },
+  ] } },
+  arduinoButton: { name: 'أردوينو: زر و LED', code: 'button', data: { components: [
+    { id: 'W1', type: 'wire', t: ['ard:D13', 'bb:a6'], props: { color: 'yellow' } },
+    { id: 'R1', type: 'resistor', t: ['bb:c6', 'bb:c10'], props: { ohms: 330 } },
+    { id: 'LED1', type: 'led', t: ['bb:d10', 'bb:d11'], props: { color: 'red' } },
+    { id: 'W2', type: 'wire', t: ['bb:a11', 'bb:tn9'], props: { color: 'black' } },
+    { id: 'W3', type: 'wire', t: ['ard:GND1', 'bb:tn1'], props: { color: 'black' } },
+    { id: 'SW1', type: 'button', t: ['bb:e18', 'bb:f20'], props: {} },
+    { id: 'W4', type: 'wire', t: ['ard:D2', 'bb:a18'], props: { color: 'blue' } },
+    { id: 'W5', type: 'wire', t: ['bb:j20', 'bb:bn18'], props: { color: 'black' } },
+    { id: 'W6', type: 'wire', t: ['bb:tn20', 'bb:bn22'], props: { color: 'black' } },
+  ] } },
+  arduinoPot: { name: 'أردوينو: بوتنشيوميتر', code: 'pot', data: { components: [
+    { id: 'POT1', type: 'pot', t: ['bb:e14', 'bb:e15', 'bb:e16'], props: { ohms: 10000, pos: 0.5 } },
+    { id: 'W1', type: 'wire', t: ['ard:5V', 'bb:a14'], props: { color: 'red' } },
+    { id: 'W2', type: 'wire', t: ['ard:A0', 'bb:a15'], props: { color: 'yellow' } },
+    { id: 'W3', type: 'wire', t: ['ard:GND2', 'bb:a16'], props: { color: 'black' } },
+    { id: 'W4', type: 'wire', t: ['ard:D9', 'bb:a4'], props: { color: 'green' } },
+    { id: 'R1', type: 'resistor', t: ['bb:c4', 'bb:c8'], props: { ohms: 220 } },
+    { id: 'LED1', type: 'led', t: ['bb:d8', 'bb:d9'], props: { color: 'blue' } },
+    { id: 'W5', type: 'wire', t: ['bb:a9', 'bb:tn8'], props: { color: 'black' } },
+    { id: 'W6', type: 'wire', t: ['ard:GND1', 'bb:tn1'], props: { color: 'black' } },
+  ] } },
+  traffic: { name: 'أردوينو: إشارة مرور', code: 'traffic', data: { components: [
+    { id: 'W1', type: 'wire', t: ['ard:D12', 'bb:a4'], props: { color: 'red' } },
+    { id: 'W2', type: 'wire', t: ['ard:D11', 'bb:a10'], props: { color: 'yellow' } },
+    { id: 'W3', type: 'wire', t: ['ard:D10', 'bb:a16'], props: { color: 'green' } },
+    { id: 'R1', type: 'resistor', t: ['bb:c4', 'bb:c7'], props: { ohms: 220 } },
+    { id: 'R2', type: 'resistor', t: ['bb:c10', 'bb:c13'], props: { ohms: 220 } },
+    { id: 'R3', type: 'resistor', t: ['bb:c16', 'bb:c19'], props: { ohms: 220 } },
+    { id: 'LED1', type: 'led', t: ['bb:d7', 'bb:d8'], props: { color: 'red' } },
+    { id: 'LED2', type: 'led', t: ['bb:d13', 'bb:d14'], props: { color: 'yellow' } },
+    { id: 'LED3', type: 'led', t: ['bb:d19', 'bb:d20'], props: { color: 'green' } },
+    { id: 'W4', type: 'wire', t: ['bb:a8', 'bb:tn7'], props: { color: 'black' } },
+    { id: 'W5', type: 'wire', t: ['bb:a14', 'bb:tn13'], props: { color: 'black' } },
+    { id: 'W6', type: 'wire', t: ['bb:a20', 'bb:tn19'], props: { color: 'black' } },
+    { id: 'W7', type: 'wire', t: ['ard:GND1', 'bb:tn1'], props: { color: 'black' } },
+  ] } },
+  piBlink: { name: 'راسبيري: وميض GPIO17', piCode: 'blink', data: { components: [
+    { id: 'W1', type: 'wire', t: ['pi:11', 'bb:a25'], props: { color: 'yellow' } },
+    { id: 'R1', type: 'resistor', t: ['bb:c25', 'bb:c21'], props: { ohms: 330 } },
+    { id: 'LED1', type: 'led', t: ['bb:d21', 'bb:d20'], props: { color: 'red' } },
+    { id: 'W2', type: 'wire', t: ['bb:a20', 'bb:tn19'], props: { color: 'black' } },
+    { id: 'W3', type: 'wire', t: ['pi:9', 'bb:tn28'], props: { color: 'black' } },
+  ] } },
+  piButton: { name: 'راسبيري: زر و LED', piCode: 'button', data: { components: [
+    { id: 'W1', type: 'wire', t: ['pi:11', 'bb:a25'], props: { color: 'yellow' } },
+    { id: 'R1', type: 'resistor', t: ['bb:c25', 'bb:c21'], props: { ohms: 330 } },
+    { id: 'LED1', type: 'led', t: ['bb:d21', 'bb:d20'], props: { color: 'green' } },
+    { id: 'W2', type: 'wire', t: ['bb:a20', 'bb:tn19'], props: { color: 'black' } },
+    { id: 'W3', type: 'wire', t: ['pi:9', 'bb:tn28'], props: { color: 'black' } },
+    { id: 'SW1', type: 'button', t: ['bb:e12', 'bb:f14'], props: {} },
+    { id: 'W4', type: 'wire', t: ['pi:13', 'bb:a12'], props: { color: 'blue' } },
+    { id: 'W5', type: 'wire', t: ['bb:j14', 'bb:bn12'], props: { color: 'black' } },
+    { id: 'W6', type: 'wire', t: ['pi:14', 'bb:bn20'], props: { color: 'black' } },
+  ] } },
+};
