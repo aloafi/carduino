@@ -653,6 +653,31 @@ $$('[data-stab]').forEach((b) => (b.onclick = () => openSide(b.dataset.stab)));
 $('#sideClose').onclick = closeSide;
 $('#btnAI').onclick = () => ($('#side').classList.contains('hidden') || $('#tabAi').classList.contains('hidden') ? openSide('ai') : closeSide());
 $('#btnLessons').onclick = () => app.showHome();
+app.openAI = () => ($('#side').classList.contains('hidden') || $('#tabAi').classList.contains('hidden') ? openSide('ai') : closeSide());
+
+// ———————————————————————————— مختبر اللوحات (يُحمّل عند الطلب)
+const BOARD_IDS = ['uno', 'nano', 'mega', 'esp32', 'esp8266', 'pico', 'microbit', 'pi4'];
+let boardsMod = null;
+async function openBoards(id, section) {
+  app.hideHome(); guide.lesson && guide.cleanup();
+  const ld = document.createElement('div'); ld.className = 'pybadge'; ld.textContent = '⏳ جاري تجهيز مختبر اللوحات…'; document.body.appendChild(ld);
+  try {
+    boardsMod ||= await import('./boards/page.js');
+    app.boardsPage ||= new boardsMod.BoardsPage(app);
+    app.boardsPage.open(id || store.get('lastBoard', 'uno'), section);
+    if (id) store.set('lastBoard', id);
+  } finally { ld.remove(); }
+  closeSide();
+}
+app.openBoards = openBoards;
+$$('[data-open-boards]').forEach((b) => (b.onclick = () => openBoards(null)));
+function routeHash() {
+  const h = location.hash.slice(1);
+  if (BOARD_IDS.includes(h)) { if (!app.boardsOpen || app.boardsPage?.def?.id !== h) openBoards(h); return true; }
+  if (['boards', 'bpBench', 'bpLesson', 'bpQuiz', 'bpCompare'].includes(h)) { openBoards(null, h === 'boards' ? null : h); return true; }
+  return false;
+}
+window.addEventListener('hashchange', routeHash);
 
 // ———————————————————————————— الحاسبات
 $('#calcC').innerHTML = colorOptions('red');
@@ -707,6 +732,7 @@ function renderChat() {
 function numbered(code) { return code.split('\n').map((l, i) => `${String(i + 1).padStart(3)}| ${l}`).join('\n'); }
 function buildContext() {
   const parts = [];
+  if (app.boardsOpen && app.boardsPage) return app.boardsPage.context() + '\n\nمستوى المستخدم: يريد شرحاً متقدماً وعملياً.';
   parts.push(`الوضع الحالي للمستخدم: ${app.mode === 'lab' ? 'المختبر (البريدبورد والدوائر)' : 'محطة اللحام'}. مستوى المستخدم: يريد شرحاً متقدماً وعملياً.`);
   const L = guide.lesson;
   if (L) parts.push(`المستخدم داخل درس موجّه: «${L.title}» — الخطوة ${guide.i + 1} من ${L.steps.length}: «${guide.step.do}». (ساعده على هذه الخطوة تحديداً)`);
@@ -782,6 +808,7 @@ function onResize() {
 new ResizeObserver(onResize).observe($('#stage'));
 let lastT = performance.now(), elapsed = 0;
 function loop() {
+  if (app.boardsOpen) { lastT = performance.now(); requestAnimationFrame(loop); return; }
   const now = performance.now(); const dt = Math.min(0.05, (now - lastT) / 1000); lastT = now; elapsed += dt; const t = elapsed;
   if (tween) {
     tween.t = Math.min(1, tween.t + dt / 0.8); const k = 1 - Math.pow(1 - tween.t, 3);
@@ -803,7 +830,7 @@ lab.history = [];
 onResize();
 loop();
 requestAnimationFrame(() => { $('#loading').style.opacity = 0; setTimeout(() => $('#loading').remove(), 450); });
-app.showHome();
+if (!routeHash()) app.showHome();
 if (innerWidth < 600) {
   camera.position.set(0, 130, 46); controls.target.set(0, 0, 10);
   Object.assign(VIEWS, { overview: { p: [0, 130, 46], t: [0, 0, 10] }, breadboard: { p: [0, 74, 30], t: [0, 0, 3] }, tray: { p: [0, 80, 50], t: [0, 0, 22] }, battery: { p: [-22, 80, 44], t: [-18, 0, 14] }, dmm: { p: [36, 88, 48], t: [34, 0, 22] }, arduino: { p: [ARD_POS.x + 6, 80, 26], t: [ARD_POS.x + 6, 0, 0] }, pi: { p: [PI_POS.x - 6, 80, 26], t: [PI_POS.x - 6, 0, -2] } });

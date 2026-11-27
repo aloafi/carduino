@@ -71,6 +71,8 @@ function findMatching(s, i, open = '(', close = ')') {
 export function transpileArduino(src) {
   let s = stripComments(src);
   s = s.replace(/^\s*#include[^\n]*/gm, '');
+  // كائنات المكتبات: Servo s; LiquidCrystal_I2C lcd(0x27, 16, 2);
+  s = s.replace(/(^|\n)([ \t]*)(Servo|LiquidCrystal_I2C)\s+(\w+)\s*(?:\(([^)]*)\))?\s*;/g, (m, nl, ind, cls, name, args) => `${nl}${ind}let ${name} = new ${cls}(${args || ''});`);
   s = s.replace(/^\s*#define\s+(\w+)\s+([^\n]+)/gm, 'const $1 = $2;');
   s = s.replace(/\bsizeof\s*\(\s*(\w+)\s*\)\s*\/\s*sizeof\s*\(\s*\1\s*\[\s*0\s*\]\s*\)/g, '$1.length');
   s = s.replace(/\b(\d+(?:\.\d+)?)[fFuUlL]+\b/g, '$1');
@@ -145,20 +147,32 @@ export function transpileArduino(src) {
 
 const STOP = Symbol('stop');
 
+export const UNO_PROFILE = {
+  name: 'الأونو', pinCount: 20, logic: 5, adcBits: 10, ledBuiltin: 13, pwm: PWM_PINS,
+  consts: { A0: 14, A1: 15, A2: 16, A3: 17, A4: 18, A5: 19 },
+  analogBase: 14, analogCount: 6, range: 'منافذ الأونو: 0–13 و A0–A5',
+  label: (p) => (p >= 14 ? 'A' + (p - 14) : 'D' + p),
+};
+
 export class ArduinoRuntime {
-  constructor(hooks) {
-    this.hooks = hooks; // {onPins, readPin(pin)->{v,floating}, serial(text), onError(e), onState(running)}
+  constructor(hooks, profile = UNO_PROFILE) {
+    this.hooks = hooks; // {onPins, readPin(pin)->{v,floating}, serial(text), onError(e), onState(running), servo?, lcd?, pulseIn?}
+    this.profile = profile;
     this.reset();
   }
   reset() {
-    this.pins = Array.from({ length: 20 }, () => ({ mode: 'INPUT', value: 0, duty: null, tone: null }));
+    this.pins = Array.from({ length: this.profile.pinCount }, () => ({ mode: 'INPUT', value: 0, duty: null, tone: null, servo: null }));
     this.running = false;
     this.startTime = performance.now();
   }
-  pinName(p) { return p >= 14 ? 'A' + (p - 14) : 'D' + p; }
+  pinName(p) { return this.profile.label(p); }
   checkPin(p, fn) {
-    if (typeof p !== 'number' || !Number.isFinite(p) || p < 0 || p > 19) throw new Error(`رقم المنفذ ${p} غير صحيح في ${fn}() — منافذ الأونو: 0–13 و A0–A5`);
-    return Math.trunc(p);
+    const P = this.profile;
+    if (typeof p !== 'number' || !Number.isFinite(p) || p < 0 || p >= P.pinCount) throw new Error(`رقم المنفذ ${p} غير صحيح في ${fn}() — ${P.range}`);
+    p = Math.trunc(p);
+    const bad = P.invalid?.(p);
+    if (bad) throw new Error(`${fn}(${p}): ${bad}`);
+    return p;
   }
   async start(code) {
     this.stop();
@@ -174,13 +188,15 @@ export class ArduinoRuntime {
     const alive = () => { if (self.token !== token) throw STOP; };
     const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     const api = {
-      HIGH: 1, LOW: 0, OUTPUT: 'OUTPUT', INPUT: 'INPUT', INPUT_PULLUP: 'INPUT_PULLUP', LED_BUILTIN: 13,
-      A0: 14, A1: 15, A2: 16, A3: 17, A4: 18, A5: 19,
+      HIGH: 1, LOW: 0, OUTPUT: 'OUTPUT', INPUT: 'INPUT', INPUT_PULLUP: 'INPUT_PULLUP', INPUT_PULLDOWN: 'INPUT_PULLDOWN', LED_BUILTIN: self.profile.ledBuiltin,
+      ...self.profile.consts,
       PI: Math.PI, DEC: 10, HEX: 16, BIN: 2,
       pinMode(p, m) {
         alive(); p = self.checkPin(p, 'pinMode');
-        if (!['OUTPUT', 'INPUT', 'INPUT_PULLUP'].includes(m)) throw new Error(`pinMode: الوضع لازم يكون OUTPUT أو INPUT أو INPUT_PULLUP`);
-        Object.assign(self.pins[p], { mode: m, duty: null, value: 0 });
+        if (!['OUTPUT', 'INPUT', 'INPUT_PULLUP', 'INPUT_PULLDOWN'].includes(m)) throw new Error(`pinMode: الوضع لازم يكون OUTPUT أو INPUT أو INPUT_PULLUP`);
+        if (m === 'OUTPUT' && self.profile.inputOnly?.includes(p)) throw new Error(`GPIO${p} إدخال فقط (Input only) — ما يقدر يكون OUTPUT. استخدم منفذ ثاني مثل 23 أو 25.`);
+        if (m === 'OUTPUT' && self.profile.analogOnly?.includes(p)) throw new Error(`${self.pinName(p)} منفذ تناظري فقط — ما يقدر يكون OUTPUT.`);
+        Object.assign(self.pins[p], { mode: m, duty: null, value: 0, servo: null });
         self.hooks.onPins();
       },
       digitalWrite(p, v) {
@@ -197,28 +213,50 @@ export class ArduinoRuntime {
         if (pin.mode === 'OUTPUT') return pin.value;
         const r = self.hooks.readPin(p);
         if (r.floating) { self.floatingWarn?.(p); return Math.random() < 0.5 ? 1 : 0; }
-        return r.v > 2.5 ? 1 : 0;
+        return r.v > self.profile.logic / 2 ? 1 : 0;
       },
       analogWrite(p, v) {
         alive(); p = self.checkPin(p, 'analogWrite');
         const pin = self.pins[p];
         v = Math.max(0, Math.min(255, Math.round(v)));
-        if (!PWM_PINS.includes(p)) { self.hooks.warn?.(`analogWrite على ${self.pinName(p)}: هذا المنفذ ما يدعم PWM (فقط ~3,5,6,9,10,11) — راح يشتغل كـ HIGH/LOW`); pin.mode = 'OUTPUT'; pin.value = v >= 128 ? 1 : 0; pin.duty = null; }
+        const pwmOk = self.profile.pwm === 'all' ? !(self.profile.inputOnly || []).includes(p) && !(self.profile.noPwm || []).includes(p) : self.profile.pwm.includes(p);
+        if (!pwmOk) { self.hooks.warn?.(`analogWrite على ${self.pinName(p)}: هذا المنفذ ما يدعم PWM — راح يشتغل كـ HIGH/LOW`); pin.mode = 'OUTPUT'; pin.value = v >= 128 ? 1 : 0; pin.duty = null; }
         else { pin.mode = 'OUTPUT'; pin.value = v > 0 ? 1 : 0; pin.duty = v === 0 || v === 255 ? null : v / 255; }
         self.hooks.onPins();
       },
       analogRead(p) {
         alive();
-        if (p >= 0 && p <= 5) p += 14;
+        const P = self.profile;
+        if (P.analogBase != null && p >= 0 && p < P.analogCount) p += P.analogBase;
         p = self.checkPin(p, 'analogRead');
-        if (p < 14) throw new Error(`analogRead تعمل فقط على A0–A5`);
+        if (!(P.adcPins ? P.adcPins.includes(p) : p >= P.analogBase)) throw new Error(`analogRead على ${self.pinName(p)}: هذا المنفذ ما يقرأ تناظري. ${P.adcHint || ''}`);
+        const max = (1 << P.adcBits) - 1;
         const r = self.hooks.readPin(p);
-        if (r.floating) return Math.floor(300 + Math.random() * 300);
-        return Math.max(0, Math.min(1023, Math.round((r.v / 5) * 1023)));
+        if (r.floating) return Math.floor(max * (0.3 + Math.random() * 0.3));
+        return Math.max(0, Math.min(max, Math.round((r.v / (P.adcRef || P.logic)) * max)));
       },
+      analogReadResolution() {}, analogWriteResolution() {},
+      ledcAttach(p, f, res) { p = self.checkPin(p, 'ledcAttach'); self.pins[p].mode = 'OUTPUT'; self.pins[p].res = res || 8; return true; },
+      ledcWrite(p, d) { p = self.checkPin(p, 'ledcWrite'); const pin = self.pins[p]; const max = (1 << (pin.res || 8)) - 1; d = Math.max(0, Math.min(max, d)); pin.mode = 'OUTPUT'; pin.value = d > 0 ? 1 : 0; pin.duty = d === 0 || d === max ? null : d / max; self.hooks.onPins(); },
+      Servo: class {
+        constructor() { this.p = null; this.a = 90; }
+        attach(p) { this.p = self.checkPin(p, 'servo.attach'); Object.assign(self.pins[this.p], { mode: 'OUTPUT', value: 1, duty: 0.075, servo: this.a }); self.hooks.onPins(); return 1; }
+        write(a) { alive(); this.a = Math.max(0, Math.min(180, Math.round(a))); if (this.p != null) { self.pins[this.p].servo = this.a; self.hooks.onPins(); } }
+        read() { return this.a; }
+        attached() { return this.p != null; }
+        detach() { if (this.p != null) { self.pins[this.p].servo = null; self.pins[this.p].duty = null; self.pins[this.p].value = 0; self.hooks.onPins(); } this.p = null; }
+      },
+      LiquidCrystal_I2C: class {
+        constructor(addr = 0x27, cols = 16, rows = 2) { this.addr = addr; this.cols = cols; this.rows = rows; }
+        _(op, a) { alive(); self.hooks.lcd?.({ op, ...a, addr: this.addr }); }
+        init() { this._('init'); } begin() { this._('init'); } backlight() { this._('backlight', { on: true }); } noBacklight() { this._('backlight', { on: false }); }
+        clear() { this._('clear'); } home() { this._('cursor', { c: 0, r: 0 }); } setCursor(c, r) { this._('cursor', { c, r }); }
+        print(x) { this._('print', { text: typeof x === 'number' && !Number.isInteger(x) ? x.toFixed(2) : String(x) }); }
+      },
+      Wire: { begin(sda, scl) { self.i2c = { sda, scl }; }, setClock() {} },
       tone(p, f, d) {
         alive(); p = self.checkPin(p, 'tone');
-        Object.assign(self.pins[p], { mode: 'OUTPUT', value: 1, duty: 0.5, tone: f });
+        Object.assign(self.pins[p], { mode: 'OUTPUT', value: 1, duty: 0.5, tone: f, servo: null });
         self.hooks.onPins();
         if (d) setTimeout(() => { if (self.token === token && self.pins[p].tone === f) api.noTone(p); }, d);
       },
@@ -232,7 +270,7 @@ export class ArduinoRuntime {
       sin: Math.sin, cos: Math.cos, floor: Math.floor, ceil: Math.ceil, round: Math.round,
       bitRead: (x, n) => (x >> n) & 1,
       String: (x) => String(x),
-      async pulseIn() { return 0; },
+      async pulseIn(p, level = 1, timeout = 1000000) { alive(); p = self.checkPin(p, 'pulseIn'); const r = self.hooks.pulseIn ? await self.hooks.pulseIn(p, level, timeout) : 0; alive(); return r; },
       Serial: {
         begin(b) { self.baud = b; },
         print(x, f) { alive(); self.hooks.serial(f === 16 ? Number(x).toString(16).toUpperCase() : f === 2 ? Number(x).toString(2) : typeof x === 'number' && !Number.isInteger(x) ? x.toFixed(2) : String(x)); },
@@ -288,7 +326,7 @@ export class ArduinoRuntime {
     this.token = null;
     if (this.running) {
       this.running = false;
-      this.pins.forEach((p) => Object.assign(p, { mode: 'INPUT', value: 0, duty: null, tone: null }));
+      this.pins.forEach((p) => Object.assign(p, { mode: 'INPUT', value: 0, duty: null, tone: null, servo: null }));
       this.hooks.onState(false);
       this.hooks.onPins();
     }

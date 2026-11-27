@@ -173,7 +173,96 @@ class Button:
     def close(self):
         pass
 class MotionSensor(Button):
-    pass
+    def __init__(self, pin, pull_up=False, **kw):
+        Button.__init__(self, pin, pull_up=pull_up)
+    @property
+    def motion_detected(self):
+        return self.is_pressed
+    @property
+    def when_motion(self):
+        return self.when_pressed
+    @when_motion.setter
+    def when_motion(self, f):
+        self.when_pressed = f
+    @property
+    def when_no_motion(self):
+        return self.when_released
+    @when_no_motion.setter
+    def when_no_motion(self, f):
+        self.when_released = f
+class Motor:
+    def __init__(self, forward, backward, enable=None, pwm=True):
+        self.f = _pin(forward); self.b = _pin(backward)
+        self.e = _pin(enable) if enable is not None else None
+        js_pi.zsetup(self.f, 0, 0); js_pi.zsetup(self.b, 0, 0)
+        if self.e is not None: js_pi.zsetup(self.e, 0, 0)
+        self._v = 0
+    def _set(self, v):
+        if v < -1 or v > 1:
+            raise ValueError("سرعة المحرك لازم تكون بين 0 و 1")
+        self._v = v; s = abs(v)
+        if self.e is None:
+            js_pi.pwm(self.f, s * 100 if v > 0 else 0); js_pi.pwm(self.b, s * 100 if v < 0 else 0)
+        else:
+            js_pi.zout(self.f, 1 if v > 0 else 0); js_pi.zout(self.b, 1 if v < 0 else 0); js_pi.pwm(self.e, s * 100)
+    def forward(self, speed=1):
+        self._set(speed)
+    def backward(self, speed=1):
+        self._set(-speed)
+    def stop(self):
+        self._set(0)
+    def reverse(self):
+        self._set(-self._v)
+    @property
+    def value(self):
+        return self._v
+    @value.setter
+    def value(self, v):
+        self._set(v)
+    @property
+    def is_active(self):
+        return self._v != 0
+class Servo:
+    def __init__(self, pin, initial_value=0, min_pulse_width=1/1000, max_pulse_width=2/1000, frame_width=20/1000):
+        self.pin = _pin(pin)
+        js_pi.zsetup(self.pin, 0, 0)
+        self._v = 0
+        self.value = initial_value
+    @property
+    def value(self):
+        return self._v
+    @value.setter
+    def value(self, v):
+        if v is None:
+            return
+        if v < -1 or v > 1:
+            raise ValueError("قيمة السيرفو لازم تكون بين -1 و 1")
+        self._v = v
+        js_pi.servo(self.pin, (v + 1) * 90)
+    def min(self):
+        self.value = -1
+    def mid(self):
+        self.value = 0
+    def max(self):
+        self.value = 1
+class AngularServo(Servo):
+    def __init__(self, pin, initial_angle=0, min_angle=-90, max_angle=90, **kw):
+        self.min_angle = min_angle; self.max_angle = max_angle
+        Servo.__init__(self, pin)
+        self.angle = initial_angle
+    @property
+    def angle(self):
+        return self.min_angle + (self._v + 1) / 2 * (self.max_angle - self.min_angle)
+    @angle.setter
+    def angle(self, a):
+        self.value = (a - self.min_angle) / (self.max_angle - self.min_angle) * 2 - 1
+class DistanceSensor:
+    def __init__(self, echo, trigger, max_distance=1, **kw):
+        self.echo = _pin(echo); self.trig = _pin(trigger); self.max_distance = max_distance
+        js_pi.zsetup(self.trig, 0, 0); js_pi.zsetup(self.echo, 1, 20)
+    @property
+    def distance(self):
+        return min(self.max_distance, js_pi.distance(self.echo, self.trig))
 `;
 
 const PY_PRELUDE = `
@@ -227,6 +316,27 @@ export function transformPython(src) {
   return { py: out.join('\n'), lineOffset: 0 };
 }
 
+// Pyodide مشترك لكل مشغّلات بايثون (يُحمّل مرة واحدة)
+let _py = null;
+export async function getPyodide(onLoading) {
+  if (_py) return _py;
+  _py = (async () => {
+    onLoading?.('جاري تحميل بايثون (Pyodide) لأول مرة… ~10MB');
+    if (!window.loadPyodide) {
+      await new Promise((res, rej) => {
+        const s = document.createElement('script');
+        s.src = PYODIDE_BASE + 'pyodide.js';
+        s.onload = res; s.onerror = () => rej(new Error('تعذر تحميل Pyodide — تأكد من الاتصال بالإنترنت'));
+        document.head.appendChild(s);
+      });
+    }
+    const py = await window.loadPyodide({ indexURL: PYODIDE_BASE });
+    onLoading?.(null);
+    return py;
+  })();
+  try { return await _py; } catch (e) { _py = null; onLoading?.(null); throw e; }
+}
+
 export class PiRuntime {
   constructor(hooks) {
     this.hooks = hooks; // {onPins, readPin(bcm)->{v,floating}, out(text), onError(msg), onState(running), onLoading(state)}
@@ -244,25 +354,13 @@ export class PiRuntime {
     if (this.pyodide) return this.pyodide;
     if (this._loading) return this._loading;
     this._loading = (async () => {
-      this.hooks.onLoading('جاري تحميل بايثون (Pyodide) لأول مرة… ~10MB');
-      if (!window.loadPyodide) {
-        await new Promise((res, rej) => {
-          const s = document.createElement('script');
-          s.src = PYODIDE_BASE + 'pyodide.js';
-          s.onload = res; s.onerror = () => rej(new Error('تعذر تحميل Pyodide — تأكد من الاتصال بالإنترنت'));
-          document.head.appendChild(s);
-        });
-      }
-      const py = await window.loadPyodide({ indexURL: PYODIDE_BASE });
+      const py = await getPyodide(this.hooks.onLoading);
       py.FS.mkdirTree('/home/pyodide/RPi');
       py.FS.writeFile('/home/pyodide/RPi/__init__.py', '');
       py.FS.writeFile('/home/pyodide/RPi/GPIO.py', PY_GPIO);
       py.FS.writeFile('/home/pyodide/gpiozero.py', PY_GPIOZERO);
-      py.setStdout({ batched: (t) => this.hooks.out(t + '\n') });
-      py.setStderr({ batched: (t) => this.hooks.out(t + '\n') });
-      py.registerJsModule('js_pi', this.makeBridge());
+      this.bridge = this.makeBridge();
       this.pyodide = py;
-      this.hooks.onLoading(null);
       return py;
     })();
     try { return await this._loading; } catch (e) { this._loading = null; this.hooks.onLoading(null); throw e; }
@@ -340,6 +438,8 @@ export class PiRuntime {
         self.timers.push({ b, t, interval: true });
       },
       stopblink(b) { self.clearPinTimer(b); },
+      servo(b, a) { alive(); const p = self.pin(b); p.mode = 'OUT'; p.value = 1; p.duty = 0.075; p.servo = Math.max(0, Math.min(180, a)); self.hooks.onPins(); },
+      distance(echo, trig) { const d = self.hooks.distance?.(echo, trig); return d == null ? 1.0 : d; },
       cleanup() { for (const k in self.pins) Object.assign(self.pins[k], { mode: 'IN', value: 0, duty: null, pull: 'OFF' }); self.hooks.onPins(); },
       running: () => self.running,
       sleep: (t) => new Promise((res, rej) => {
@@ -366,11 +466,15 @@ export class PiRuntime {
     this.reset();
     this.running = true;
     this.hooks.onState(true);
+    // كل مشغّل يسجّل جسره ومخرجاته قبل التشغيل (Pyodide مشترك)
+    py.registerJsModule('js_pi', this.bridge);
+    py.setStdout({ batched: (t) => this.hooks.out(t + '\n') });
+    py.setStderr({ batched: (t) => this.hooks.out(t + '\n') });
     const { py: src } = transformPython(code);
     const runId = (this.runId = (this.runId || 0) + 1);
     try {
       // أعد تحميل الوحدات لتصفير الحالة بين التشغيلات
-      const head = `import sys\nfor _m in ['RPi.GPIO','RPi','gpiozero']:\n    sys.modules.pop(_m, None)\n` + PY_PRELUDE + '\n';
+      const head = `import sys\nfor _m in ['RPi.GPIO','RPi','gpiozero','js_pi']:\n    sys.modules.pop(_m, None)\n` + PY_PRELUDE + '\n';
       this.lineOffset = head.split('\n').length - 1;
       await py.runPythonAsync(head + src);
       if (this.runId === runId && this.running) {
