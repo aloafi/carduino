@@ -6,6 +6,7 @@ import { sfx, buzz as setBuzz, soundOn, setSound, unlockAudio } from './core/aud
 import { createEditor } from './core/editor';
 import { route, startRouter, setHash } from './core/router';
 import { newProject, parseProject, shareUrl, decodeShare, downloadProject, pickProjectFile, ProjectError } from './core/project';
+import { chatStream } from './core/ai';
 import { Lab, EXAMPLES, ARD_POS, PI_POS, BAT_POS, DMM_POS, TRAY_POS } from './lab.js';
 import { Guide } from './guide.js';
 import { ArduinoRuntime, ARDUINO_EXAMPLES } from './arduino.js';
@@ -649,32 +650,14 @@ async function askAI(text, display) {
   chat.msgs.push(reply);
   chat.busy = true; renderChat();
   try {
-    const headers = { 'Content-Type': 'application/json' };
-    const code = store.get('access', null); if (code) headers['x-access-code'] = code;
-    const res = await fetch('/api/tutor', { method: 'POST', headers, body: JSON.stringify({ context: buildContext(), messages: chat.msgs.slice(0, -1).slice(-12).map(({ role, content }) => ({ role, content })) }) });
-    if (res.status === 401) {
-      const c = prompt('المساعد محمي برمز دخول. أدخل الرمز:');
-      if (c) { store.set('access', c); chat.msgs.splice(-2); chat.busy = false; return askAI(text, display); }
-      throw new Error('رمز الدخول مطلوب');
-    }
-    if (!res.ok || !res.body) { const j = await res.json().catch(() => ({})); throw new Error(j.error || `خطأ ${res.status}`); }
-    const reader = res.body.getReader(); const dec = new TextDecoder(); let buf = '';
     let last = 0;
-    for (;;) {
-      const { done: d, value } = await reader.read(); if (d) break;
-      buf += dec.decode(value, { stream: true });
-      let k;
-      while ((k = buf.indexOf('\n\n')) >= 0) {
-        const ev = buf.slice(0, k); buf = buf.slice(k + 2);
-        const data = ev.split('\n').filter((l) => l.startsWith('data:')).map((l) => l.slice(5).trim()).join('');
-        if (!data) continue;
-        try { const j = JSON.parse(data); if (j.type === 'content_block_delta' && j.delta?.text) reply.content += j.delta.text; if (j.type === 'error') throw new Error(j.error?.message || 'خطأ'); } catch (e) { if (e.message && !/JSON/.test(e.message)) throw e; }
-      }
+    await chatStream(chat.msgs.slice(0, -1).slice(-12).map(({ role, content }) => ({ role, content })), buildContext(), (t) => {
+      reply.content += t;
       if (performance.now() - last > 60) { last = performance.now(); renderChat(); }
-    }
+    });
     if (!reply.content) reply.content = 'ما وصلني رد — جرّب مرة ثانية.';
   } catch (e) {
-    reply.content = `⚠️ تعذر الوصول للمساعد: ${e.message}\n\nتأكد أن \`ANTHROPIC_API_KEY\` مضبوط في إعدادات Vercel.`;
+    reply.content = `⚠️ ${e.message}`;
   }
   chat.busy = false; renderChat();
   store.set('chat', chat.msgs.slice(-30));
