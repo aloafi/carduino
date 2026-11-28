@@ -10,7 +10,8 @@ import { Lab, EXAMPLES, ARD_POS, PI_POS, BAT_POS, DMM_POS, TRAY_POS } from './la
 import { Guide } from './guide.js';
 import { ArduinoRuntime, ARDUINO_EXAMPLES } from './arduino.js';
 import { PiRuntime, PI_EXAMPLES } from './pi.js';
-import { SolderBench, SOLDERS, PHASES } from './solder.js';
+import { SolderBench } from './solder.js';
+import { mountSolderUI } from './solder/ui.js';
 import { PROJECTS } from './projects.js';
 import { loadKicad } from './kicad.js';
 import { LESSONS, ledResistor } from './lessons.js';
@@ -297,7 +298,7 @@ canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 
 window.addEventListener('keydown', (e) => {
   if (e.target.closest?.('.cm-editor, textarea, input, select')) return;
-  if (app.mode === 'solder' && (e.code === 'Space' || e.key === 'f')) { e.preventDefault(); setFeed(true); return; }
+  if (app.mode === 'solder') { solderUI.key(e, true); return; }
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); e.shiftKey ? lab.redo() : lab.undo(); return; }
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') { e.preventDefault(); lab.redo(); return; }
   if ((e.key === 'Delete' || e.key === 'Backspace') && lab.selected) { lab.remove(lab.selected); return; }
@@ -305,7 +306,7 @@ window.addEventListener('keydown', (e) => {
   const keys = { 1: 'select', 2: 'wire', 3: 'resistor', 4: 'led', 5: 'button', 6: 'buzzer', 7: 'pot', 8: 'ldr', 9: 'meter' };
   if (keys[e.key] && app.mode === 'lab' && !e.ctrlKey) setTool(keys[e.key]);
 });
-window.addEventListener('keyup', (e) => { if (app.mode === 'solder' && (e.code === 'Space' || e.key === 'f')) setFeed(false); });
+window.addEventListener('keyup', (e) => { if (app.mode === 'solder') solderUI.key(e, false); });
 
 // ———————————————————————————— الكاميرا
 const VIEWS = {
@@ -429,7 +430,10 @@ function setMode(m) {
   document.body.classList.toggle('mode-lab', m === 'lab');
   $$('.modes button').forEach((b) => b.classList.toggle('active', b.dataset.mode === m));
   $('#solderHud').classList.toggle('hidden', m !== 'solder');
-  $('#feedBtn').classList.toggle('hidden', m !== 'solder');
+  $('#shBelt').classList.toggle('hidden', m !== 'solder');
+  $('#shLive').classList.toggle('hidden', m !== 'solder');
+  $('#shInspect').classList.add('hidden');
+  document.body.classList.toggle('wear-glasses', m === 'solder' && solder.glasses);
   $('#props').classList.toggle('hidden', m !== 'lab' || (!selState.c && !selState.board));
   $('#dmm').classList.toggle('hidden', m !== 'lab' || lab.tool !== 'meter');
   $('#warnList').classList.add('hidden');
@@ -446,29 +450,18 @@ app.store = store; app.toast = toast;
 
 // ———————————————————————————— ورشة اللحام
 const solderControls = new OrbitControls(solder.camera, canvas);
-solderControls.target.set(-5, 6, 2);
+solderControls.target.set(0, solder.camera.position.y - 40, 0);
 solder.scene.environment = envTex;
 solder.scene.environmentIntensity = 0.7;
 scene.environmentIntensity = 0.8;
 solderControls.enableDamping = true;
 solderControls.mouseButtons = { LEFT: null, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.ROTATE };
 solderControls.touches = { ONE: null, TWO: THREE.TOUCH.DOLLY_ROTATE };
-solderControls.maxPolarAngle = Math.PI * 0.45; solderControls.minDistance = 8; solderControls.maxDistance = 80;
+solderControls.maxPolarAngle = Math.PI * 0.47; solderControls.minDistance = 3; solderControls.maxDistance = 420;
 solderControls.enabled = false;
-const shType = $('#shType');
-for (const k in SOLDERS) shType.insertAdjacentHTML('beforeend', `<option value="${k}">${SOLDERS[k].name} (ينصهر ${SOLDERS[k].melt}°C)</option>`);
-function updIdeal() { const S = SOLDERS[solder.solderType]; $('#shIdeal').textContent = `المثالي لهذا القصدير: ${S.ideal[0]}–${S.ideal[1]}°C`; }
-shType.onchange = () => { solder.solderType = shType.value; updIdeal(); };
-$('#shTemp').oninput = (e) => { solder.setTemp = +e.target.value; $('#shSetT').textContent = solder.setTemp + '°C'; };
-$('#shClean').onclick = () => solder.clean();
-$('#shPump').onclick = () => solder.pump();
-$('#shNew').onclick = () => { if (confirm('تبدأ المشروع من جديد؟')) solder.newBoard(); };
-$('#shAsk').onclick = () => askAI(solder.phase === 'test' ? 'شغّلت مشروعي في ورشة اللحام. حلّل تقرير الاختبار ونقاط اللحام: ليش الدائرة تشتغل أو ما تشتغل؟ وش أصلح بالترتيب؟' : 'قيّم شغلي في ورشة اللحام: التركيب والاتجاهات ونقاط اللحام نقطة نقطة، وكيف أحسّن تقنيتي؟');
-$('#shToSolder').onclick = () => { const left = Object.values(solder.parts).filter((p) => !p.placed).length; if (left && !confirm(`باقي ${left} قطع ما ركبتها. تقلب اللوحة على كذا؟`)) return; solder.setPhase('solder'); };
-$('#shToTrim').onclick = () => solder.setPhase('trim');
-$('#shToTest').onclick = () => solder.setPhase('test');
-$('#shBat').onclick = () => solder.connectBattery(!solder.batteryOn);
-$('#shPower').onclick = () => solder.setPower(!solder.powerOn);
+solder.controls = solderControls;
+const solderUI = mountSolderUI({ solder, $, $$, esc, toast, askAI, ensureAudio, setBuzz });
+const setFeed = solderUI.setFeed;
 $('#shProjects').onclick = () => openProjects();
 $('#projClose').onclick = () => $('#projModal').classList.add('hidden');
 function openProjects() {
@@ -477,93 +470,6 @@ function openProjects() {
   $('#projModal').classList.remove('hidden');
 }
 app.openProjects = openProjects;
-updIdeal();
-const feedBtn = $('#feedBtn');
-function setFeed(v) { solder.feeding = v && solder.tool === 'iron'; feedBtn.classList.toggle('down', solder.feeding); if (v) ensureAudio(); }
-feedBtn.addEventListener('pointerdown', (e) => { e.preventDefault(); feedBtn.setPointerCapture?.(e.pointerId); setFeed(true); });
-['pointerup', 'pointercancel', 'lostpointercapture'].forEach((ev) => feedBtn.addEventListener(ev, () => setFeed(false)));
-solder.on('buzz', (b) => setBuzz(b));
-solder.on('report', (r) => renderReport(r));
-solder.on('project', () => { $('#shReport').innerHTML = ''; bagSig = ''; });
-const PICON = { resistor: '〰️', led: '💡', button: '🔘', buzzer: '🔊', cap: '🥫', cdisc: '🟠', ic: '🔲', transistor: '🔺', terminal: '🔌', ldr: '☀️', header: '📍' };
-let bagSig = '';
-function renderReport(r) {
-  const ul = $('#shReport');
-  const items = [];
-  if (r.works && !r.issues.length) items.push({ level: 'good', msg: '✅ الدائرة سليمة 100% — كل القطع بالاتجاه الصحيح وكل النقاط موصولة!' });
-  else if (r.short) items.push({ level: 'danger', msg: '💥 قصر في الدائرة! افصل البطارية فوراً وابحث عن الجسور.' });
-  r.issues.slice(0, 12).forEach((i) => items.push(i));
-  r.notes.forEach((n) => items.push({ level: 'info', msg: n }));
-  ul.innerHTML = items.map((i) => `<li class="${i.level}">${esc(i.msg)}</li>`).join('');
-}
-solder.on('update', () => {
-  const ph = solder.phase, P = solder.project;
-  $('#shProjName').textContent = `${P.emoji} ${P.title}`;
-  $('#shSteps').innerHTML = PHASES.map((q, i) => { const idx = PHASES.findIndex((x) => x.id === ph); return `<button data-ph="${q.id}" class="${q.id === ph ? 'cur' : i < idx ? 'done' : ''}" ${P.practice && q.id !== 'solder' ? 'disabled' : ''}>${q.icon} ${q.name}</button>`; }).join('');
-  $$('#shSteps [data-ph]').forEach((b) => (b.onclick = () => solder.setPhase(b.dataset.ph)));
-  $('#shInsert').classList.toggle('hidden', ph !== 'insert');
-  $('#shIron').classList.toggle('hidden', ph !== 'solder');
-  $('#shTrim').classList.toggle('hidden', ph !== 'trim');
-  $('#shTest').classList.toggle('hidden', ph !== 'test');
-  $('#shToTrim').classList.toggle('hidden', !!P.practice);
-  feedBtn.classList.toggle('hidden', app.mode !== 'solder' || ph !== 'solder');
-  canvas.style.cursor = app.mode !== 'solder' ? canvas.style.cursor : ph === 'insert' || ph === 'test' ? 'pointer' : 'none';
-  if (ph === 'insert') {
-    const sig = solder.bag.map((b) => b.key + b.refs.filter((r) => solder.parts[r].placed).length).join() + (solder.selected?.key || '');
-    if (sig !== bagSig) {
-      bagSig = sig;
-      $('#shBag').innerHTML = solder.bag.map((b, i) => {
-        const placed = b.refs.filter((r) => solder.parts[r].placed).length, left = b.refs.length - placed;
-        const bands = b.type === 'resistor' ? `<span class="bands">${resistorBands(b.ohms).map((c) => `<i style="background:${c}"></i>`).join('')}</span>` : '';
-        return `<button data-b="${i}" class="${solder.selected?.key === b.key ? 'sel' : ''} ${left === 0 ? 'done' : ''}"><i>${PICON[b.type] || '🧩'}</i><span>${esc(b.value)} ${bands}<small>${left ? `×${left} في الكيس` : '✓ رُكّبت'}</small></span></button>`;
-      }).join('');
-      $$('#shBag [data-b]').forEach((el) => (el.onclick = () => solder.selectBag(+el.dataset.b)));
-    }
-  }
-  if (ph === 'solder') {
-    $('#shTip').textContent = Math.round(solder.tipTemp) + '°';
-    const j = solder.nearest();
-    $('#shPad').textContent = j ? Math.round(j.temp) + '°' : '—';
-    $('#shOx').style.width = Math.round(solder.oxid * 100) + '%';
-    const S = SOLDERS[solder.solderType];
-    let tip = 'اضغط مطولاً على وسادة لتسخينها ثم أضف القصدير.';
-    if (!solder.flipped) tip = '🔄 اقلب اللوحة — اللحام من الوجه الخلفي.';
-    else if (solder.tipTemp < S.melt) tip = '⏳ الكاوية تسخن… انتظر حتى تتجاوز حرارة الانصهار.';
-    else if (solder.setTemp > 410) tip = '⚠ الحرارة عالية جداً: تحرق الفلكس والوسادات وتؤكسد الرأس بسرعة.';
-    else if (solder.setTemp < S.ideal[0] - 20) tip = '❄ الحرارة منخفضة: خطر اللحام البارد. ارفعها قليلاً.';
-    else if (solder.oxid > 0.5) tip = '🧽 رأس الكاوية متأكسد (أسود) — نظّفه بالإسفنجة.';
-    else if (j && solder.touching && j.temp < S.melt + 25) tip = `🔥 النقطة تسخن (${Math.round(j.temp)}°)… انتظر حتى ~${S.melt + 30}° ثم أدخل القصدير.`;
-    else if (j && solder.touching) tip = '✅ النقطة جاهزة — أضف القصدير الآن (زر «قصدير» أو Space).';
-    else if (j && j.contact > 5) tip = '⏱ لا تطوّل التسخين أكثر من 3–4 ثواني.';
-    $('#shTipText').textContent = tip;
-  }
-  if (ph === 'trim') {
-    const legs = solder.joints.filter((j) => j.legLen > 1.5 || j.trimmed && j.legLen <= 1.5 && !['ic', 'header', 'terminal', 'button'].includes(solder.parts[j.ref].def.type));
-    const long = solder.joints.filter((j) => !['ic', 'header', 'terminal', 'button'].includes(solder.parts[j.ref].def.type));
-    const cut = long.filter((j) => j.trimmed).length;
-    $('#shTrimBar').style.width = (long.length ? (cut / long.length) * 100 : 100) + '%';
-    $('#shTrimTxt').textContent = `قصّيت ${cut} من ${long.length} رجل`;
-  }
-  if (ph === 'test') {
-    $('#shBat').textContent = solder.batteryOn ? '🔌 افصل البطارية' : '🔋 وصّل البطارية';
-    $('#shPower').textContent = solder.powerOn ? '⏻ إطفاء' : '⏻ تشغيل';
-    $('#shPower').classList.toggle('red', solder.powerOn);
-    const inp = P.inputs || [];
-    const want = inp.join();
-    if ($('#shInputs').dataset.k !== want + P.id) {
-      $('#shInputs').dataset.k = want + P.id;
-      $('#shInputs').innerHTML = (inp.includes('press') ? '<p class="sh-help">🔘 اضغط مطولاً على الزر SW1 في اللوحة لتجربته.</p>' : '') + (inp.includes('light') ? `<label>☀️ إضاءة الغرفة: <b id="shLightV">${Math.round(solder.inputs.light * 100)}%</b></label><input id="shLight" type="range" min="0" max="1" step="0.01" value="${solder.inputs.light}" />` : '');
-      $('#shLight')?.addEventListener('input', (e) => { solder.inputs.light = +e.target.value; $('#shLightV').textContent = Math.round(solder.inputs.light * 100) + '%'; });
-    }
-  }
-  const s = solder.summary();
-  $('#shAvg').textContent = s.average != null ? `المتوسط ${s.average} • ${s.done}/${s.total}` : `${s.done}/${s.total}`;
-  $('#shList').innerHTML = solder.joints.map((j) => {
-    const sc = j.score; const cls = sc == null ? '' : sc >= 80 ? 'sc-g' : sc >= 55 ? 'sc-m' : 'sc-b';
-    return `<li><span>${j.label}</span><b class="${cls}">${sc == null ? (j.molten ? '🔥' : '—') : sc}</b><span>${j.issues.length ? esc(j.issues[0]) : sc != null ? 'ممتاز: مخروط لامع ✨' : ''}</span></li>`;
-  }).join('');
-});
-solder.on('tool', () => solder.emit('update'));
 
 // ———————————————————————————— الشاشة الرئيسية ومسار التعلّم
 function celebrate() {
@@ -793,14 +699,14 @@ new ResizeObserver(onResize).observe($('#stage'));
 let lastT = performance.now(), elapsed = 0;
 function loop() {
   if (app.boardsOpen) { lastT = performance.now(); requestAnimationFrame(loop); return; }
-  const now = performance.now(); const dt = Math.min(0.05, (now - lastT) / 1000); lastT = now; elapsed += dt; const t = elapsed;
+  const now = performance.now(); const raw = (now - lastT) / 1000; const dt = Math.min(0.05, raw); lastT = now; elapsed += dt; const t = elapsed;
   if (tween) {
     tween.t = Math.min(1, tween.t + dt / 0.8); const k = 1 - Math.pow(1 - tween.t, 3);
     camera.position.lerpVectors(tween.p0, tween.p1, k); controls.target.lerpVectors(tween.t0, tween.t1, k);
     if (tween.t >= 1) tween = null;
   }
   if (app.mode === 'lab') { controls.update(); lab.frame(dt, t); renderer.render(scene, camera); }
-  else { solderControls.update(); solder.update(dt); renderer.render(solder.scene, solder.camera); }
+  else { solderControls.update(); solder.update(Math.min(0.25, raw)); renderer.render(solder.scene, solder.camera); } // الفيزياء بالزمن الحقيقي حتى لو الإطارات بطيئة
   requestAnimationFrame(loop);
 }
 
@@ -818,5 +724,5 @@ if (!startRouter()) app.showHome();
 if (innerWidth < 600) {
   camera.position.set(0, 130, 46); controls.target.set(0, 0, 10);
   Object.assign(VIEWS, { overview: { p: [0, 130, 46], t: [0, 0, 10] }, breadboard: { p: [0, 74, 30], t: [0, 0, 3] }, tray: { p: [0, 80, 50], t: [0, 0, 22] }, battery: { p: [-22, 80, 44], t: [-18, 0, 14] }, dmm: { p: [36, 88, 48], t: [34, 0, 22] }, arduino: { p: [ARD_POS.x + 6, 80, 26], t: [ARD_POS.x + 6, 0, 0] }, pi: { p: [PI_POS.x - 6, 80, 26], t: [PI_POS.x - 6, 0, -2] } });
-  solder.camera.position.set(0, 50, 38); solderControls.target.set(0, 5, 11);
+  solder.camera.position.set(-2, 40, 46); solderControls.target.set(0, 12, 4);
 }

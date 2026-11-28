@@ -1,137 +1,168 @@
-// ومضة — ورشة اللحام: مشاريع PCB حقيقية (تركيب ← قلب ← لحام ← قص ← اختبار) + لوحة تدريب
+// ومضة — ورشة اللحام الواقعية: أدوات بمقاسات حقيقية + فيزياء حرارية (src/solder/physics.ts)
+// المسار: تركيب ← قلب ← لحام ← قص ← تنظيف بالكحول ← اختبار، مع تقييم IPC‑A‑610 الفئة 2
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
-import { glowTexture, M, mat, makeBattery, canvasTex } from './models.js';
-import { kicad, atPin1, K } from './kicad.js';
+import { glowTexture, makeBattery, canvasTex, M } from './models.js';
+import { kicad, atPin1 } from './kicad.js';
 import { PROJECTS, reverseMap } from './projects.js';
 import { LED_COLORS } from './sim.js';
+import { SolderSim, ALLOYS, TIPS, ROOM } from './solder/physics';
+import * as TL from './solder/tools.js';
 
-const ROOM = 25;
-const T = 0.63;           // سماكة اللوحة 1.6mm
-const BOARD_Y = 7;        // ارتفاع مركز اللوحة فوق الحصيرة (على الحامل)
-const PROTRUDE = 3.0;     // طول الأرجل البارزة قبل القص
-export const SOLDERS = {
-  leaded: { name: 'قصدير بالرصاص 60/40', melt: 188, ideal: [320, 360] },
-  leadfree: { name: 'خالٍ من الرصاص SAC305', melt: 217, ideal: [350, 380] },
-};
+const { mm } = TL;
+const T = 0.63;               // سماكة اللوحة 1.6mm
+export const BOARD_Y = mm(36); // ارتفاع اللوحة في الملزمة
+const U2MM = 2.54;
+export { ALLOYS, TIPS };
 export const PHASES = [
   { id: 'insert', name: 'تركيب', icon: '🧩' },
   { id: 'solder', name: 'لحام', icon: '🔥' },
-  { id: 'trim', name: 'قص الأرجل', icon: '✂️' },
+  { id: 'trim', name: 'قص', icon: '✂️' },
+  { id: 'clean', name: 'تنظيف', icon: '🧴' },
   { id: 'test', name: 'اختبار', icon: '⚡' },
 ];
+export const TOOLS = [
+  { id: 'hand', icon: '🖐️', name: 'يد', key: '1' },
+  { id: 'iron', icon: '🔥', name: 'كاوية', key: '2' },
+  { id: 'flux', icon: '💧', name: 'فلكس', key: '3' },
+  { id: 'wick', icon: '🟫', name: 'فتيل', key: '4' },
+  { id: 'pump', icon: '🧹', name: 'شفاط', key: '5' },
+  { id: 'cutter', icon: '✂️', name: 'قطّاعة', key: '6' },
+  { id: 'brush', icon: '🧴', name: 'كحول', key: '7' },
+  { id: 'inspect', icon: '🔍', name: 'فحص', key: '8' },
+];
+
+// مواصفات النقاط حسب نوع القطعة (ملم) — قطر الرجل، الثقب، الوسادة، السعة الحرارية، حدود ورقة البيانات، البروز قبل القص
+const SPEC = {
+  resistor: { lead: 0.6, hole: 1.0, pad: 1.8, C: 0.08, comp: null, prot: 8 },
+  led: { lead: 0.56, hole: 0.9, pad: 1.8, C: 0.07, comp: { limit: 260, fail: 3.5 }, prot: 10 },
+  header: { lead: 0.72, hole: 1.0, pad: 1.7, C: 0.075, comp: { limit: 300, fail: 6 }, prot: 1.4 },
+  cap: { lead: 0.5, hole: 0.8, pad: 1.6, C: 0.07, comp: { limit: 260, fail: 5 }, prot: 8 },
+  cdisc: { lead: 0.5, hole: 0.8, pad: 1.6, C: 0.065, comp: { limit: 270, fail: 6 }, prot: 8 },
+  ic: { lead: 0.5, hole: 0.8, pad: 1.6, C: 0.06, comp: { limit: 280, fail: 6 }, prot: 1.7 },
+  transistor: { lead: 0.45, hole: 0.75, pad: 1.4, C: 0.055, comp: { limit: 270, fail: 5 }, prot: 8 },
+  buzzer: { lead: 0.6, hole: 1.0, pad: 1.9, C: 0.08, comp: { limit: 260, fail: 5 }, prot: 2.2 },
+  button: { lead: 0.7, hole: 1.1, pad: 2.0, C: 0.085, comp: { limit: 260, fail: 5 }, prot: 2.0 },
+  terminal: { lead: 1.1, hole: 1.3, pad: 2.6, C: 0.2, comp: { limit: 300, fail: 8 }, prot: 2.0 },
+  ldr: { lead: 0.5, hole: 0.8, pad: 1.6, C: 0.06, comp: { limit: 260, fail: 5 }, prot: 10 },
+};
+const LONG_LEADS = new Set(['resistor', 'led', 'cap', 'cdisc', 'transistor', 'ldr']);
+
+// خريطة ألوان الكاميرا الحرارية (inferno مبسطة)
+function thermal(t) {
+  const s = Math.max(0, Math.min(1, (t - 25) / 375));
+  const stops = [[0, [0.05, 0.03, 0.2]], [0.25, [0.45, 0.06, 0.45]], [0.5, [0.85, 0.2, 0.2]], [0.75, [0.98, 0.6, 0.05]], [1, [1, 0.98, 0.7]]];
+  for (let i = 1; i < stops.length; i++) if (s <= stops[i][0]) { const [a, ca] = stops[i - 1], [b, cb] = stops[i]; const k = (s - a) / (b - a); return new THREE.Color(ca[0] + (cb[0] - ca[0]) * k, ca[1] + (cb[1] - ca[1]) * k, ca[2] + (cb[2] - ca[2]) * k); }
+  return new THREE.Color(1, 1, 0.8);
+}
 
 export class SolderBench {
   constructor(app) {
     this.app = app;
     this.scene = new THREE.Scene();
-    this.camera = new THREE.PerspectiveCamera(40, 1, 0.1, 500);
-    this.camera.position.set(-5, 30, 28);
-    this.setTemp = 340; this.solderType = 'leaded';
-    this.tipTemp = ROOM; this.powered = true; this.oxid = 0; this.tinned = 0;
-    this.feeding = false; this.touching = false; this.pointer = null;
-    this.joints = []; this.smoke = []; this.debris = [];
-    this.stats = { boards: 0 };
+    this.camera = new THREE.PerspectiveCamera(40, 1, 0.05, 900);
+    this.camera.position.set(-6, BOARD_Y + 40, 40);
+    this.sim = new SolderSim();
     this.listeners = {};
-    this.tool = 'iron';
-    this.inputs = { pressed: false, light: 0.9 };
+    this.tool = 'iron'; this.touching = false; this.feeding = false; this.pointer = null; this.pointerLocal = null;
+    this.joints = []; this.smoke = []; this.debris = [];
+    this.stats = { boards: 0 }; this.inputs = { pressed: false, light: 0.9 };
+    this.sponge = 1; this.glasses = false; this.thermalView = false; this.cleanCount = 0;
+    this.wireUsed = 0; this.flags = {};
     this.build();
     this.loadProject('practice');
   }
   on(e, f) { (this.listeners[e] ||= []).push(f); }
   emit(e, ...a) { (this.listeners[e] || []).forEach((f) => f(...a)); }
+  // واجهة متوافقة مع الدروس والواجهة القديمة
+  get setTemp() { return this.sim.iron.set; } set setTemp(v) { this.sim.iron.set = Math.max(50, Math.min(480, Math.round(v))); }
+  get tipTemp() { return this.sim.iron.T; }
+  get oxid() { return this.sim.iron.oxid; }
+  get powered() { return this.sim.iron.on; } set powered(v) { this.sim.iron.on = !!v; }
+  get solderType() { return this.sim.alloy.id; } set solderType(k) { if (ALLOYS[k]) this.sim.alloy = ALLOYS[k]; this.refreshReelLabel(); }
+  get alloy() { return this.sim.alloy; }
 
-  // ——————————————————————————— المشهد الثابت
+  // ——————————————————————————— المشهد
   build() {
     const s = this.scene;
-    const sky = canvasTex(16, 512, (c) => { const g = c.createLinearGradient(0, 0, 0, 512); g.addColorStop(0, '#cfe6ff'); g.addColorStop(1, '#ffe6c4'); c.fillStyle = g; c.fillRect(0, 0, 16, 512); });
-    s.background = sky;
-    s.add(new THREE.HemisphereLight(0xeaf2ff, 0x40352a, 0.7));
-    const key = new THREE.DirectionalLight(0xfff4e6, 2.3); key.position.set(14, 40, 18); key.castShadow = true;
-    key.shadow.mapSize.set(2048, 2048); Object.assign(key.shadow.camera, { left: -30, right: 30, top: 30, bottom: -30 }); key.shadow.bias = -0.0004; s.add(key);
-    const rim = new THREE.DirectionalLight(0x9fc2ff, 0.7); rim.position.set(-22, 16, -20); s.add(rim);
-    // حصيرة سيليكون مقاومة للحرارة
-    const matTex = canvasTex(1024, 1024, (g) => {
-      g.fillStyle = '#2d6aa8'; g.fillRect(0, 0, 1024, 1024);
-      g.strokeStyle = 'rgba(255,255,255,0.13)'; g.lineWidth = 2; for (let i = 0; i < 1024; i += 32) { g.beginPath(); g.moveTo(i, 0); g.lineTo(i, 1024); g.stroke(); g.beginPath(); g.moveTo(0, i); g.lineTo(1024, i); g.stroke(); }
-      g.fillStyle = 'rgba(255,255,255,0.3)'; g.font = 'bold 40px sans-serif'; g.fillText('SILICONE SOLDERING MAT  •  500°C', 40, 990);
-      for (let i = 0; i < 8; i++) { g.strokeStyle = 'rgba(255,255,255,0.25)'; g.strokeRect(780 + (i % 4) * 56, 60 + Math.floor(i / 4) * 56, 44, 44); }
-    });
-    const mt = new THREE.Mesh(new RoundedBoxGeometry(92, 0.6, 72, 2, 0.3), new THREE.MeshStandardMaterial({ map: matTex, roughness: 0.85 }));
-    mt.position.y = -0.3; mt.receiveShadow = true; s.add(mt);
-    // حامل اللوحة (الأيدي المساعدة)
-    const steel = mat('steel', { color: 0x9aa1aa, metalness: 1, roughness: 0.3 });
-    for (const x of [-16, 16]) {
-      const base = new THREE.Mesh(new RoundedBoxGeometry(5, 1.2, 7, 2, 0.3), M.blackPlastic()); base.position.set(x, 0.6, 0); base.castShadow = true; s.add(base);
-      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.45, BOARD_Y, 14), steel); post.position.set(x, BOARD_Y / 2, 0); post.castShadow = true; s.add(post);
-      const clamp = new THREE.Mesh(new RoundedBoxGeometry(2.4, 2.2, 4.2, 2, 0.2), mat('clampred', { color: 0xc62828, roughness: 0.5 })); clamp.position.set(x - Math.sign(x) * 1.4, BOARD_Y, 0); clamp.castShadow = true; s.add(clamp);
-    }
-    this.pcb = new THREE.Group(); this.pcb.position.y = BOARD_Y; s.add(this.pcb);
-    // الكاوية
-    this.iron = new THREE.Group();
-    const tip = new THREE.Mesh(new THREE.ConeGeometry(0.28, 2.4, 20), mat('tip', { color: 0xb8bcc4, metalness: 1, roughness: 0.25 }));
-    tip.rotation.x = Math.PI; tip.position.y = 1.2; this.tipMesh = tip; this.iron.add(tip);
-    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.36, 5, 20), M.metal()); shaft.position.y = 4.9; this.iron.add(shaft);
-    const nut = new THREE.Mesh(new THREE.CylinderGeometry(0.62, 0.62, 0.8, 20), mat('nut', { color: 0x8c9096, metalness: 1, roughness: 0.35 })); nut.position.y = 7.6; this.iron.add(nut);
-    const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.9, 0.75, 5.2, 24), mat('grip', { color: 0x2b6cff, roughness: 0.6 })); grip.position.y = 10.6; this.iron.add(grip);
-    for (let i = 0; i < 6; i++) { const r = new THREE.Mesh(new THREE.TorusGeometry(0.88, 0.07, 6, 24), M.black()); r.rotation.x = Math.PI / 2; r.position.y = 8.8 + i * 0.7; this.iron.add(r); }
-    const back = new THREE.Mesh(new THREE.CylinderGeometry(0.7, 0.4, 2.4, 20), M.black()); back.position.y = 14.4; this.iron.add(back);
-    const cable = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3([new THREE.Vector3(0, 15.4, 0), new THREE.Vector3(0, 19, 1), new THREE.Vector3(2, 24, 6), new THREE.Vector3(8, 26, 14)]), 30, 0.25, 8), M.black()); this.iron.add(cable);
-    this.iron.traverse((o) => (o.castShadow = true));
-    this.tipGlow = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTexture(), color: 0xff6a20, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false }));
-    this.tipGlow.scale.setScalar(2.2); this.tipGlow.position.y = 0.3; this.iron.add(this.tipGlow);
-    this.tipBlob = new THREE.Mesh(new THREE.SphereGeometry(0.3, 16, 12), mat('blob', { color: 0xdfe3e8, metalness: 1, roughness: 0.1 }));
-    this.tipBlob.position.y = 0.15; this.tipBlob.visible = false; this.iron.add(this.tipBlob);
-    this.iron.rotation.set(-0.5, 0, -0.55);
-    this.ironPark = new THREE.Vector3(26, 6.5, 9);
-    this.iron.position.copy(this.ironPark);
-    s.add(this.iron);
-    // القطّاعة (تظهر في مرحلة القص)
-    this.cutter = new THREE.Group();
-    const rubber = mat('cutrubber', { color: 0xd8262e, roughness: 0.6 });
-    for (const sg of [-1, 1]) {
-      const hp = [new THREE.Vector3(0, 0, 0), new THREE.Vector3(sg * 0.6, 2.5, 1.2), new THREE.Vector3(sg * 1.6, 6, 2.6), new THREE.Vector3(sg * 2.2, 9.5, 3.6)];
-      const h = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(hp), 24, 0.55, 10), rubber); this.cutter.add(h);
-      const jaw = new THREE.Mesh(new THREE.ConeGeometry(0.6, 2.4, 4), steel); jaw.position.set(sg * 0.25, -1, -0.2); jaw.rotation.x = Math.PI; this.cutter.add(jaw);
-    }
-    this.cutter.traverse((o) => (o.castShadow = true));
-    this.cutter.visible = false; s.add(this.cutter);
-    // سلك القصدير
-    this.wireMat = mat('solderwire', { color: 0xc9ced6, metalness: 1, roughness: 0.3 });
-    this.wire = new THREE.Mesh(new THREE.BufferGeometry(), this.wireMat); this.wire.castShadow = true; s.add(this.wire);
-    const spool = new THREE.Mesh(new THREE.CylinderGeometry(3, 3, 2.6, 32), mat('spool', { color: 0xd23a2a, roughness: 0.5 })); spool.rotation.z = Math.PI / 2; spool.position.set(-27, 3, -12); spool.castShadow = true; s.add(spool);
-    const core = new THREE.Mesh(new THREE.CylinderGeometry(2.2, 2.2, 2.7, 32), this.wireMat); core.rotation.z = Math.PI / 2; core.position.copy(spool.position); s.add(core);
-    // حامل الكاوية والإسفنجة
-    const stand = new THREE.Mesh(new THREE.CylinderGeometry(1.4, 2.2, 6, 24, 1, true), mat('coil', { color: 0x6f747a, metalness: 1, roughness: 0.4, side: THREE.DoubleSide })); stand.position.set(28, 4, 10); stand.rotation.z = 0.9; s.add(stand);
-    const sbase = new THREE.Mesh(new RoundedBoxGeometry(10, 1.4, 8, 2, 0.3), M.blackPlastic()); sbase.position.set(28, 0.7, 12); sbase.castShadow = true; s.add(sbase);
-    const sponge = new THREE.Mesh(new RoundedBoxGeometry(5, 1.2, 4, 2, 0.3), mat('sponge', { color: 0xf2c94c, roughness: 0.95 })); sponge.position.set(27, 1.8, 13.5); s.add(sponge);
-    // المحطة
-    this.station = new THREE.Group();
-    const st = new THREE.Mesh(new RoundedBoxGeometry(12, 7, 8, 3, 0.5), mat('station', { color: 0x23262d, roughness: 0.5 })); st.position.y = 3.5; st.castShadow = true; this.station.add(st);
-    this.lcdCanvas = document.createElement('canvas'); this.lcdCanvas.width = 512; this.lcdCanvas.height = 256;
-    this.lcdTex = new THREE.CanvasTexture(this.lcdCanvas); this.lcdTex.colorSpace = THREE.SRGBColorSpace;
-    const lcd = new THREE.Mesh(new THREE.PlaneGeometry(8, 4), new THREE.MeshBasicMaterial({ map: this.lcdTex })); lcd.position.set(0, 4.2, 4.01); this.station.add(lcd);
-    this.station.position.set(-27, 0, 12); this.station.rotation.y = 0.35; s.add(this.station);
-    // بطارية الاختبار
-    this.battery = makeBattery(); this.battery.rotation.set(Math.PI / 2, 0, 0); this.battery.position.set(4, 3.45, -31); this.battery.visible = false; s.add(this.battery);
+    s.background = canvasTex(16, 512, (c) => { const g = c.createLinearGradient(0, 0, 0, 512); g.addColorStop(0, '#dfe8f2'); g.addColorStop(1, '#efe4d3'); c.fillStyle = g; c.fillRect(0, 0, 16, 512); });
+    s.add(new THREE.HemisphereLight(0xf2f6ff, 0x4a3b2c, 0.75));
+    const key = new THREE.DirectionalLight(0xfff3e2, 2.2); key.position.set(40, 160, 90); key.castShadow = true;
+    key.shadow.mapSize.set(2048, 2048); Object.assign(key.shadow.camera, { left: -100, right: 100, top: 80, bottom: -80, near: 10, far: 400 }); key.shadow.bias = -0.0003; key.shadow.normalBias = 0.02; s.add(key);
+    const rim = new THREE.DirectionalLight(0xa9c8ff, 0.55); rim.position.set(-80, 60, -70); s.add(rim);
+    // مصباح عمل فوق اللوحة (إضاءة مركزة)
+    const lamp = new THREE.SpotLight(0xfff6e8, 260, 140, 0.5, 0.6, 1.6); lamp.position.set(-10, BOARD_Y + 70, 20); lamp.target.position.set(0, BOARD_Y, 0); s.add(lamp, lamp.target);
+    // سطح المكتب الخشبي
+    const wood = canvasTex(1024, 1024, (c, w, h) => { c.fillStyle = '#b88a5a'; c.fillRect(0, 0, w, h); for (let i = 0; i < 160; i++) { c.strokeStyle = `rgba(${90 + Math.random() * 40},${55 + Math.random() * 30},${25 + Math.random() * 20},${0.12 + Math.random() * 0.18})`; c.lineWidth = 1 + Math.random() * 4; c.beginPath(); const y = Math.random() * h; c.moveTo(0, y); for (let x = 0; x <= w; x += 64) c.lineTo(x, y + Math.sin(x / 90 + i) * 6); c.stroke(); } });
+    wood.wrapS = wood.wrapT = THREE.RepeatWrapping; wood.repeat.set(2, 2);
+    const desk = new THREE.Mesh(new THREE.BoxGeometry(mm(1400), mm(30), mm(800)), new THREE.MeshStandardMaterial({ map: wood, roughness: 0.6 }));
+    desk.position.set(0, -mm(4) - mm(15), mm(40)); desk.receiveShadow = true; s.add(desk);
+    s.add(TL.makeMat());
+    // الأدوات بمواقع طاولة عمل حقيقية (يد يمنى)
+    const place = (o, x, z, ry = 0, y = 0) => { o.position.set(mm(x), mm(y), mm(z)); o.rotation.y = ry; s.add(o); return o; };
+    this.station = place(TL.makeStation(), 235, -115, -0.45);
+    this.holder = place(TL.makeHolder(), 190, 45, -0.3);
+    this.reel = place(TL.makeSolderReel(0.8), -175, -35, 0.35);
+    this.fluxPen = TL.makeFluxPen(); this.fluxPenRest = { pos: new THREE.Vector3(mm(-95), mm(7), mm(85)), rot: new THREE.Euler(Math.PI / 2, 0, 0.5) };
+    this.fluxPen.position.copy(this.fluxPenRest.pos); this.fluxPen.rotation.copy(this.fluxPenRest.rot); s.add(this.fluxPen);
+    this.ipa = place(TL.makeIPA(), -200, -120, 0);
+    this.brush = TL.makeBrush(); this.brushRest = { pos: new THREE.Vector3(mm(-135), 0, mm(105)), rot: new THREE.Euler(0, 0.6, 0) }; this.brush.position.copy(this.brushRest.pos); this.brush.rotation.copy(this.brushRest.rot); s.add(this.brush);
+    this.wickBob = place(TL.makeWick(), 110, 105, 0.3);
+    this.wickStrip = TL.makeWickStrip(); this.wickStrip.visible = false; s.add(this.wickStrip);
+    this.sucker = TL.makeSucker(); this.suckerRest = { pos: new THREE.Vector3(mm(20), mm(10.6), mm(112)), rot: new THREE.Euler(0, 0, Math.PI / 2) }; this.sucker.position.copy(this.suckerRest.pos); this.sucker.rotation.copy(this.suckerRest.rot); s.add(this.sucker);
+    this.cutter = TL.makeCutters(); this.cutterRest = { pos: new THREE.Vector3(mm(-55), mm(1), mm(100)), rot: new THREE.Euler(0, 0.3, 0) }; this.cutter.position.copy(this.cutterRest.pos); this.cutter.rotation.copy(this.cutterRest.rot); s.add(this.cutter);
+    place(TL.makeTweezers(), -70, 60, 0.9);
+    this.fume = place(TL.makeFumeExtractor(), -120, -165, 0.5);
+    this.glassesObj = place(TL.makeGlasses(), 95, -125, -0.2);
+    // البطارية للاختبار
+    this.battery = makeBattery(); this.battery.rotation.set(Math.PI / 2, 0, 0); this.battery.position.set(mm(10), mm(9), mm(-75)); this.battery.visible = false; s.add(this.battery);
     this.clipWires = new THREE.Group(); s.add(this.clipWires);
+    // اللوحة
+    this.pcb = new THREE.Group(); this.pcb.position.y = BOARD_Y; s.add(this.pcb);
+    this.vise = null;
+    // الكاوية والسلك والكيبل
+    this.iron = TL.makeIron(); s.add(this.iron);
+    this.cordMat = new THREE.MeshStandardMaterial({ color: 0x1d2025, roughness: 0.6 });
+    this.cord = new THREE.Mesh(new THREE.BufferGeometry(), this.cordMat); this.cord.castShadow = true; s.add(this.cord);
+    this.wireMat = new THREE.MeshStandardMaterial({ color: 0xc9ced6, metalness: 1, roughness: 0.3 });
+    this.wire = new THREE.Mesh(new THREE.BufferGeometry(), this.wireMat); this.wire.castShadow = true; s.add(this.wire);
     this.hl = new THREE.Group(); s.add(this.hl);
+    // مؤشر الهدف (حلقة صغيرة على النقطة)
+    this.aimRing = new THREE.Mesh(new THREE.RingGeometry(mm(1.4), mm(1.7), 32), new THREE.MeshBasicMaterial({ color: 0x3ad6ff, transparent: true, opacity: 0.8, depthWrite: false })); this.aimRing.rotation.x = -Math.PI / 2; this.aimRing.visible = false; s.add(this.aimRing);
+    this.brushZone = new THREE.Mesh(new THREE.RingGeometry(mm(3.6), mm(4), 40), new THREE.MeshBasicMaterial({ color: 0x7fd8ff, transparent: true, opacity: 0.7, depthWrite: false })); this.brushZone.rotation.x = -Math.PI / 2; this.brushZone.visible = false; s.add(this.brushZone);
+    // الوضع الافتراضي للكاوية في الحامل
+    this.ironQ = new THREE.Quaternion(); this.dockIron(true);
   }
 
-  // ——————————————————————————— تحميل مشروع
+  holderDock() {
+    this.holder.updateMatrixWorld(true);
+    const d = this.holder.userData.dock;
+    const pos = this.holder.localToWorld(d.pos.clone());
+    const dir = d.dir.clone().applyQuaternion(this.holder.quaternion).normalize();
+    return { pos, dir };
+  }
+  dockIron(instant) {
+    const { pos, dir } = this.holderDock();
+    const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
+    if (instant) { this.iron.position.copy(pos); this.iron.quaternion.copy(q); }
+    return { pos, q };
+  }
+  refreshReelLabel() {}
+
+  // ——————————————————————————— المشروع
   loadProject(id) {
     const P = PROJECTS.find((p) => p.id === id) || PROJECTS[0];
     this.project = P;
     for (const o of [...this.pcb.children]) { this.pcb.remove(o); o.traverse((x) => x.geometry?.dispose?.()); }
+    if (this.vise) { this.scene.remove(this.vise); this.vise = null; }
     this.joints = []; this.parts = {}; this.debris.forEach((d) => this.scene.remove(d.mesh)); this.debris = [];
     this.powerOn = false; this.batteryOn = false; this.battery.visible = false; this.clearClips();
-    this.selected = null; this.tipBlob.visible = false; this.tinned = 0;
-    this.stats.boards++;
-    // جدول الأطراف ← الشبكات
+    this.selected = null; this.inspected = null; this.stats.boards++; this.flags = {};
+    this.sim.compDamage = []; this.sim.bridges.clear(); this.sim.fumes = 0; this.sim.joints = [];
     this.netOfPin = {};
     for (const n in P.nets) for (const r of P.nets[n]) this.netOfPin[r] = n;
     this.buildBoard();
-    // الكيس
+    this.vise = TL.makePcbHolder(this.W, this.D, BOARD_Y); this.scene.add(this.vise);
     const bag = new Map();
     for (const part of P.parts) {
       const key = part.type + '|' + part.value;
@@ -140,16 +171,32 @@ export class SolderBench {
       this.parts[part.ref] = { def: part, placed: false, reversed: false, obj: null, joints: [], anim: 0 };
     }
     this.bag = [...bag.values()];
-    if (P.practice) {
-      for (const part of P.parts) this.place(part.ref, 0, true);
-      this.pcb.rotation.z = Math.PI; this.flipped = true; this.phase = 'solder';
-    } else { this.pcb.rotation.z = 0; this.flipped = false; this.phase = 'insert'; }
+    if (P.practice) { for (const part of P.parts) this.place(part.ref, false, true); this.pcb.rotation.z = Math.PI; this.flipped = true; this.phase = 'solder'; }
+    else { this.pcb.rotation.z = 0; this.flipped = false; this.phase = 'insert'; }
     this.flipAnim = null;
+    this.syncSim();
     this.setTool(this.phase === 'insert' ? 'hand' : 'iron');
-    this.emit('project', P);
-    this.emit('update');
+    this.emit('project', P); this.emit('update');
   }
   newBoard() { this.loadProject(this.project?.id || 'practice'); }
+
+  /** يبني قائمة نقاط المحاكي من النقاط المركبة (مع الحفاظ على حالتها) */
+  syncSim() {
+    const list = this.joints.map((j) => {
+      const def = this.parts[j.ref].def, sp = SPEC[def.type] || SPEC.resistor;
+      const pinKey = `${j.ref}.${j.pin}`; const net = this.netOfPin[pinKey];
+      const netSize = net ? this.project.nets[net].length : 1;
+      const Gs = 0.014 + 0.004 * netSize + (net === 'GND' || net === 'VCC' ? 0.008 : 0);
+      return { spec: { lead: sp.lead, hole: sp.hole, pad: sp.pad, C: sp.C, Gs, pitch: 2.54, comp: sp.comp }, x: j.x * U2MM, z: j.z * U2MM, protrusion: sp.prot, comp: Object.keys(this.parts).indexOf(j.ref) };
+    });
+    const old = this.sim.joints, oldBridges = [...this.sim.bridges], oldDmg = this.sim.compDamage.slice();
+    this.sim.setJoints(list);
+    // استعادة الحالة للنقاط الموجودة سابقاً (بالهوية، لأن الفهارس قد تتغير)
+    const remap = new Map();
+    this.joints.forEach((j, i) => { if (j.sj && old.includes(j.sj)) { remap.set(old.indexOf(j.sj), i); const n = this.sim.joints[i]; Object.assign(n, j.sj, { spec: n.spec, V: n.V }); } j.sj = this.sim.joints[i]; j.i = i; });
+    for (const k of oldBridges) { const [a, b] = k.split('-').map(Number); if (remap.has(a) && remap.has(b)) this.sim.bridges.add(this.sim.bridgeKey(remap.get(a), remap.get(b))); }
+    this.sim.compDamage = oldDmg;
+  }
 
   buildBoard() {
     const P = this.project; const [W, D] = P.size;
@@ -157,33 +204,28 @@ export class SolderBench {
     const PXU = 64;
     const X = (x) => (x + W / 2) * PXU, Z = (z) => (z + D / 2) * PXU;
     const allPads = P.parts.flatMap((p) => p.pads.map((q, i) => ({ part: p, i, x: q[0], z: q[1] })));
-    const padNet = (p, i) => this.netOfPin[`${p.ref}.${i}`];
-    // ——— الوجه العلوي: قناع لحام + طباعة بيضاء
     const top = canvasTex(W * PXU, D * PXU, (c, w, h) => {
       const g = c.createLinearGradient(0, 0, w, h); g.addColorStop(0, '#1d7a46'); g.addColorStop(1, '#176a3c');
       c.fillStyle = g; c.fillRect(0, 0, w, h);
-      // مسارات تحت القناع (تظهر خفيفة من الأعلى)
       c.strokeStyle = 'rgba(70,170,100,0.35)'; c.lineWidth = 0.55 * PXU; c.lineCap = 'round'; c.lineJoin = 'round';
-      this.drawTraces(c, X, Z, true);
+      this.drawTraces(c, X, Z);
       c.strokeStyle = '#f3f6f2'; c.fillStyle = '#f3f6f2'; c.lineWidth = 5; c.textAlign = 'center'; c.textBaseline = 'middle';
       for (const p of P.parts) this.drawSilk(c, p, X, Z, PXU);
       c.font = `bold ${0.7 * PXU}px sans-serif`; c.textAlign = 'right';
-      c.fillText(P.practice ? 'WAMDA TRAINER' : `WAMDA KIT • ${P.title.replace(/[^\x20-\x7E]/g, '').trim() || P.id.toUpperCase()}`, w - 0.6 * PXU, h - 0.6 * PXU);
-      c.textAlign = 'left'; c.font = `${0.45 * PXU}px monospace`; c.fillText('REV 1.0  ⚡ ' + P.id.toUpperCase(), 0.6 * PXU, h - 0.55 * PXU);
-      // ثقوب التثبيت
+      c.fillText(P.practice ? 'WAMDA TRAINER' : `WAMDA KIT • ${P.id.toUpperCase()}`, w - 0.6 * PXU, h - 0.6 * PXU);
+      c.textAlign = 'left'; c.font = `${0.45 * PXU}px monospace`; c.fillText('REV 2.0  FR4 1.6mm  1oz Cu  HASL', 0.6 * PXU, h - 0.55 * PXU);
       for (const [mx, mz] of [[-W / 2 + 1, -D / 2 + 1], [W / 2 - 1, -D / 2 + 1], [-W / 2 + 1, D / 2 - 1], [W / 2 - 1, D / 2 - 1]]) {
         c.fillStyle = '#c9ced4'; c.beginPath(); c.arc(X(mx), Z(mz), 0.55 * PXU, 0, Math.PI * 2); c.fill(); c.fillStyle = '#0c2a18'; c.beginPath(); c.arc(X(mx), Z(mz), 0.3 * PXU, 0, Math.PI * 2); c.fill();
       }
-      for (const a of allPads) this.drawPad(c, X(a.x), Z(a.z), PXU, a.i === 0 && a.part.pads.length > 1 && a.part.type !== 'resistor' && a.part.type !== 'button' && a.part.type !== 'header');
+      for (const a of allPads) { const sp = SPEC[a.part.type] || SPEC.resistor; this.drawPad(c, X(a.x), Z(a.z), PXU, a.i === 0 && a.part.pads.length > 1 && !['resistor', 'button', 'header'].includes(a.part.type), sp); }
     });
-    // ——— الوجه السفلي: مسارات نحاسية واضحة
     const bot = canvasTex(W * PXU, D * PXU, (c, w, h) => {
       c.fillStyle = '#176a3c'; c.fillRect(0, 0, w, h);
-      c.save(); c.translate(w, 0); c.scale(-1, 1); // مرآة لأن اللوحة مقلوبة حول المحور Z
+      c.save(); c.translate(w, 0); c.scale(-1, 1);
       c.strokeStyle = '#2f9a5a'; c.lineWidth = 0.6 * PXU; c.lineCap = 'round'; c.lineJoin = 'round';
-      this.drawTraces(c, X, Z, false);
-      c.strokeStyle = 'rgba(255,255,255,0.06)'; c.lineWidth = 0.6 * PXU - 6; this.drawTraces(c, X, Z, false);
-      for (const a of allPads) this.drawPad(c, X(a.x), Z(a.z), PXU, false);
+      this.drawTraces(c, X, Z);
+      c.strokeStyle = 'rgba(255,255,255,0.06)'; c.lineWidth = 0.6 * PXU - 6; this.drawTraces(c, X, Z);
+      for (const a of allPads) { const sp = SPEC[a.part.type] || SPEC.resistor; this.drawPad(c, X(a.x), Z(a.z), PXU, false, sp); }
       c.restore();
       c.fillStyle = '#e8efe9'; c.font = `bold ${0.55 * PXU}px sans-serif`; c.textAlign = 'center';
       c.fillText('BOTTOM • SOLDER SIDE', w / 2, h - 0.6 * PXU);
@@ -191,24 +233,14 @@ export class SolderBench {
     const side = new THREE.MeshStandardMaterial({ color: 0xcdb57d, roughness: 0.7 });
     const topM = new THREE.MeshPhysicalMaterial({ map: top, roughness: 0.45, clearcoat: 0.45, clearcoatRoughness: 0.35 });
     const botM = new THREE.MeshPhysicalMaterial({ map: bot, roughness: 0.45, clearcoat: 0.45, clearcoatRoughness: 0.35 });
-    // BoxGeometry: [px, nx, py, ny, pz, nz]
     const board = new THREE.Mesh(new RoundedBoxGeometry(W, T, D, 1, 0.05), [side, side, topM, botM, side, side]);
     board.castShadow = true; board.receiveShadow = true; this.pcb.add(board);
-    // وسادات معدنية ثلاثية الأبعاد على الوجهين
-    const padM = mat('hasl', { color: 0xd5d9de, metalness: 1, roughness: 0.25 });
-    const padGeo = new THREE.CylinderGeometry(0.4, 0.4, 0.04, 24);
-    const holeM = mat('padhole', { color: 0x0a0a0a, roughness: 1 });
-    const holeGeo = new THREE.CylinderGeometry(0.17, 0.17, 0.05, 12);
-    for (const a of allPads) for (const sgn of [1, -1]) {
-      const pm = new THREE.Mesh(padGeo, padM); pm.position.set(a.x, sgn * (T / 2 + 0.02), a.z); pm.receiveShadow = true; this.pcb.add(pm);
-      const hm = new THREE.Mesh(holeGeo, holeM); hm.position.set(a.x, sgn * (T / 2 + 0.025), a.z); this.pcb.add(hm);
-    }
   }
-  drawPad(c, x, z, PXU, square) {
+  drawPad(c, x, z, PXU, square, sp) {
+    const r = (sp.pad / 2 / U2MM) * PXU, hr = (sp.hole / 2 / U2MM) * PXU;
     c.fillStyle = '#d5d9de';
-    if (square) c.fillRect(x - 0.42 * PXU, z - 0.42 * PXU, 0.84 * PXU, 0.84 * PXU);
-    else { c.beginPath(); c.arc(x, z, 0.42 * PXU, 0, Math.PI * 2); c.fill(); }
-    c.fillStyle = '#111'; c.beginPath(); c.arc(x, z, 0.17 * PXU, 0, Math.PI * 2); c.fill();
+    if (square) c.fillRect(x - r, z - r, 2 * r, 2 * r); else { c.beginPath(); c.arc(x, z, r, 0, Math.PI * 2); c.fill(); }
+    c.fillStyle = '#111'; c.beginPath(); c.arc(x, z, hr, 0, Math.PI * 2); c.fill();
   }
   drawTraces(c, X, Z) {
     const P = this.project;
@@ -252,8 +284,10 @@ export class SolderBench {
 
   // ——————————————————————————— التركيب
   setTool(t) {
-    this.tool = t;
-    this.cutter.visible = t === 'cutter';
+    if (!TOOLS.some((x) => x.id === t)) return;
+    if (this.tool === 'pump' && t !== 'pump') this.touching = false;
+    this.tool = t; this.feeding = false;
+    if (t !== 'inspect' && this.inspected != null) { this.inspected = null; this.emit('inspect', null); }
     this.emit('tool', t);
   }
   selectBag(i) { this.selected = this.bag[i] || null; this.renderHighlights(); this.emit('update'); }
@@ -271,9 +305,7 @@ export class SolderBench {
   partAtPointer() {
     if (!this.pointerLocal) return null;
     let best = null, bd = 0.75;
-    for (const ref in this.parts) {
-      this.parts[ref].def.pads.forEach((q, i) => { const d = Math.hypot(q[0] - this.pointerLocal.x, q[1] - this.pointerLocal.z); if (d < bd) { bd = d; best = { ref, pad: i }; } });
-    }
+    for (const ref in this.parts) this.parts[ref].def.pads.forEach((q, i) => { const d = Math.hypot(q[0] - this.pointerLocal.x, q[1] - this.pointerLocal.z); if (d < bd) { bd = d; best = { ref, pad: i }; } });
     return best;
   }
   clickInsert() {
@@ -281,7 +313,7 @@ export class SolderBench {
     if (!hit) return;
     const P = this.parts[hit.ref];
     if (P.placed) {
-      if (P.joints.some((j) => j.solder > 0.2)) return this.emit('toast', `${hit.ref} ملحومة — لازم تفك لحامها بالشفاط أولاً`, 'warn');
+      if (P.joints.some((j) => j.sj.vol > 0.3)) return this.emit('toast', `${hit.ref} ملحومة — فك لحامها بالشفاط أو الفتيل أولاً`, 'warn');
       this.unplace(hit.ref); this.emit('toast', `رجّعت ${hit.ref} للكيس`, 'info'); return;
     }
     if (!this.selected) return this.emit('toast', `هذا مكان ${hit.ref} (${P.def.value}) — اختر القطعة المناسبة من الكيس أولاً`, 'info');
@@ -290,19 +322,16 @@ export class SolderBench {
       return this.emit('toast', `القطعة اللي بيدك ${this.selected.value} — هذا المكان مكتوب عليه ${hit.ref} = ${want.value}`, 'warn', { ask: true });
     }
     const d = P.def;
-    // الوسادة اللي تنقرها = مكان الطرف الأول (الدبوس 1) — هكذا يتحدد الاتجاه
     let reversed = false;
     if (d.polar) reversed = d.type === 'ic' ? hit.pad >= 4 : hit.pad === d.pads.length - 1;
     this.place(hit.ref, reversed);
     this.emit('sound', 'click');
     const b = this.selected; if (b.refs.every((r) => this.parts[r].placed)) this.selected = null;
-    this.renderHighlights();
-    this.emit('update');
+    this.renderHighlights(); this.emit('update');
   }
   place(ref, reversed, instant = false) {
     const P = this.parts[ref], d = P.def;
     P.placed = true; P.reversed = !!reversed;
-    // النموذج
     let body = null;
     if (d.type === 'led') {
       const info = LED_COLORS[d.color || 'red'];
@@ -310,17 +339,11 @@ export class SolderBench {
       body = kicad(d.model, { body: P.ledMat });
     } else body = kicad(d.model);
     if (body && d.type === 'resistor') this.addBands(body, d.ohms);
-    let obj;
-    const pads = d.pads;
-    if (d.type === 'ic') {
-      const o = reversed ? pads[4] : pads[0];
-      obj = atPin1(body || new THREE.Group(), o[0], T / 2, o[1], reversed ? Math.PI : 0);
-    } else if (d.rotY != null) obj = atPin1(body || new THREE.Group(), pads[0][0], T / 2, pads[0][1], d.rotY);
+    let obj; const pads = d.pads;
+    if (d.type === 'ic') { const o = reversed ? pads[4] : pads[0]; obj = atPin1(body || new THREE.Group(), o[0], T / 2, o[1], reversed ? Math.PI : 0); }
+    else if (d.rotY != null) obj = atPin1(body || new THREE.Group(), pads[0][0], T / 2, pads[0][1], d.rotY);
     else if (d.type === 'button') obj = atPin1(body || new THREE.Group(), pads[0][0], T / 2, pads[0][1], 0);
-    else {
-      const a = reversed ? pads[pads.length - 1] : pads[0], b = reversed ? pads[0] : pads[pads.length - 1];
-      obj = atPin1(body || new THREE.Group(), a[0], T / 2, a[1], -Math.atan2(b[1] - a[1], b[0] - a[0]));
-    }
+    else { const a = reversed ? pads[pads.length - 1] : pads[0], b = reversed ? pads[0] : pads[pads.length - 1]; obj = atPin1(body || new THREE.Group(), a[0], T / 2, a[1], -Math.atan2(b[1] - a[1], b[0] - a[0])); }
     obj.userData.ref = ref;
     if (d.type === 'led') {
       const info = LED_COLORS[d.color || 'red'];
@@ -330,12 +353,11 @@ export class SolderBench {
     this.pcb.add(obj); P.obj = obj;
     P.anim = instant ? 1 : 0; obj.userData.finalY = obj.position.y;
     if (!instant) obj.position.y += 9;
-    // الأرجل البارزة من الخلف + مفاصل اللحام
     P.joints = pads.map((q, i) => this.makeJoint(ref, i, q[0], q[1]));
+    this.syncSim();
   }
   addBands(body, ohms) {
-    const bb = new THREE.Box3().setFromObject(body);
-    let pts = []; body.traverse((o) => { if (o.isMesh && o.userData.kmat === 'k_e1b57d') { o.geometry.computeBoundingBox(); pts.push(o.geometry.boundingBox); } });
+    const pts = []; body.traverse((o) => { if (o.isMesh && o.userData.kmat === 'k_e1b57d') { o.geometry.computeBoundingBox(); pts.push(o.geometry.boundingBox); } });
     if (!pts.length) return;
     const b = pts[0]; const cx0 = (b.min.x + b.max.x) / 2, len = b.max.x - b.min.x, r = (b.max.y - b.min.y) / 2 + 0.012, cy = (b.min.y + b.max.y) / 2, cz = (b.min.z + b.max.z) / 2;
     const BAND = ['#111111', '#7b3f00', '#e02020', '#ff7a00', '#f5d400', '#1ea83c', '#1f5bff', '#8a2be2', '#888888', '#ffffff'];
@@ -349,38 +371,59 @@ export class SolderBench {
   unplace(ref) {
     const P = this.parts[ref];
     if (P.obj) this.pcb.remove(P.obj);
-    for (const j of P.joints) { this.pcb.remove(j.group); this.joints.splice(this.joints.indexOf(j), 1); }
+    for (const j of P.joints) { this.pcb.remove(j.group); this.pcb.remove(j.topGroup); this.joints.splice(this.joints.indexOf(j), 1); }
     P.joints = []; P.placed = false; P.obj = null;
-    this.renderHighlights(); this.emit('update');
-  }
-  makeJoint(ref, i, x, z) {
-    const d = this.parts[ref].def;
-    const g = new THREE.Group(); g.position.set(x, -T / 2, z); g.rotation.x = Math.PI;
-    const ring = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.46, 0.06, 28), new THREE.MeshStandardMaterial({ color: 0xd9dde2, metalness: 1, roughness: 0.25 }));
-    ring.position.y = 0.03; ring.receiveShadow = true; g.add(ring);
-    const legM = mat('legtin', { color: 0xc9ced5, metalness: 1, roughness: 0.25 });
-    const thick = d.type === 'ic' || d.type === 'header' ? 0.1 : d.type === 'terminal' ? 0.16 : 0.09;
-    const leg = new THREE.Mesh(new THREE.CylinderGeometry(thick, thick, 1, 10), legM);
-    const prot = d.type === 'ic' || d.type === 'header' || d.type === 'terminal' || d.type === 'button' ? 0.9 : PROTRUDE;
-    leg.scale.y = prot; leg.position.y = prot / 2; leg.castShadow = true; g.add(leg);
-    const blobMat = new THREE.MeshStandardMaterial({ color: 0xd4d9df, metalness: 1, roughness: 0.15, emissive: 0xff6a00, emissiveIntensity: 0 });
-    const blob = new THREE.Mesh(new THREE.BufferGeometry(), blobMat); blob.castShadow = true; g.add(blob);
-    const heat = new THREE.Mesh(new THREE.RingGeometry(0.5, 0.75, 28), new THREE.MeshBasicMaterial({ color: 0xff5a1f, transparent: true, opacity: 0, depthWrite: false }));
-    heat.rotation.x = -Math.PI / 2; heat.position.y = 0.07; g.add(heat);
-    this.pcb.add(g);
-    const names = d.padNames ? d.padNames : null;
-    const label = '\u2066' + `${ref}-${names ? names[this.parts[ref].reversed && d.polar ? reverseMap(d)[i] : i] : i + 1}` + '\u2069';
-    const j = { ref, pin: i, x, z, i: this.joints.length, label, group: g, ring, leg, legLen: prot, trimmed: prot < 1.5, blob, blobMat, heat, temp: ROOM, solder: 0, cold: 0, flux: 0, burn: 0, contact: 0, bridged: false, lastVol: -1, score: null, issues: [] };
-    this.joints.push(j);
-    return j;
+    this.syncSim(); this.renderHighlights(); this.emit('update');
   }
 
-  // ——————————————————————————— القلب
+  /** نقطة لحام بأبعادها الحقيقية: وسادة، ثقب، رجل، فيليه (أسفل وأعلى)، بقايا فلكس، نتوء، تلوّن حراري */
+  makeJoint(ref, i, x, z) {
+    const d = this.parts[ref].def, sp = SPEC[d.type] || SPEC.resistor;
+    const R = (v) => mm(v / 2);
+    const g = new THREE.Group(); g.position.set(x, -T / 2, z); g.rotation.x = Math.PI; // +Y المحلي = بعيداً عن الوجه السفلي
+    const padM = new THREE.MeshStandardMaterial({ color: 0xb4bac2, metalness: 1, roughness: 0.34, envMapIntensity: 0.55 });
+    const pad = new THREE.Mesh(new THREE.RingGeometry(R(sp.hole), R(sp.pad), 40), padM); pad.rotation.x = -Math.PI / 2; pad.position.y = 0.006; pad.receiveShadow = true; g.add(pad);
+    const holeM = new THREE.MeshStandardMaterial({ color: 0x0b0b0b, roughness: 1 });
+    const hole = new THREE.Mesh(new THREE.RingGeometry(R(sp.lead), R(sp.hole), 32), holeM); hole.rotation.x = -Math.PI / 2; hole.position.y = 0.007; g.add(hole);
+    const legM = new THREE.MeshStandardMaterial({ color: 0xc9ced5, metalness: 1, roughness: 0.25 });
+    const leg = new THREE.Mesh(new THREE.CylinderGeometry(R(sp.lead), R(sp.lead), 1, 12), legM);
+    const prot = mm(sp.prot); leg.scale.y = prot; leg.position.y = prot / 2; leg.castShadow = true; g.add(leg);
+    const blobMat = new THREE.MeshStandardMaterial({ color: 0xd6dadf, metalness: 1, roughness: 0.18 });
+    const blob = new THREE.Mesh(new THREE.BufferGeometry(), blobMat); blob.castShadow = true; g.add(blob);
+    const spike = new THREE.Mesh(new THREE.ConeGeometry(mm(0.35), mm(1.2), 10), blobMat); spike.visible = false; g.add(spike);
+    const resM = new THREE.MeshPhysicalMaterial({ color: 0xc98a1c, roughness: 0.15, transparent: true, opacity: 0, depthWrite: false, clearcoat: 1 });
+    const residue = new THREE.Mesh(new THREE.CircleGeometry(R(sp.pad) * 2.3, 40), resM); residue.rotation.x = -Math.PI / 2; residue.position.y = 0.01; g.add(residue);
+    const burnM = new THREE.MeshBasicMaterial({ color: 0x5a3a12, transparent: true, opacity: 0, depthWrite: false });
+    const burn = new THREE.Mesh(new THREE.RingGeometry(R(sp.pad), R(sp.pad) * 2.6, 40), burnM); burn.rotation.x = -Math.PI / 2; burn.position.y = 0.004; g.add(burn);
+    const thermM = new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0, depthWrite: false });
+    const therm = new THREE.Mesh(new THREE.CircleGeometry(R(sp.pad) * 2.8, 40), thermM); therm.rotation.x = -Math.PI / 2; therm.position.y = 0.012; therm.renderOrder = 3; g.add(therm);
+    this.pcb.add(g);
+    // جهة القطع (الأعلى): فيليه صغير يظهر عند امتلاء الثقب
+    const tg = new THREE.Group(); tg.position.set(x, T / 2, z);
+    const topBlob = new THREE.Mesh(new THREE.BufferGeometry(), blobMat); tg.add(topBlob);
+    const topFill = new THREE.Mesh(new THREE.RingGeometry(R(sp.lead), R(sp.hole), 32), new THREE.MeshStandardMaterial({ color: 0xd6dadf, metalness: 1, roughness: 0.2, transparent: true, opacity: 0 })); topFill.rotation.x = -Math.PI / 2; topFill.position.y = 0.008; tg.add(topFill);
+    this.pcb.add(tg);
+    const names = d.padNames || null;
+    const label = '⁦' + `${ref}-${names ? names[this.parts[ref].reversed && d.polar ? reverseMap(d)[i] : i] : i + 1}` + '⁩';
+    const jt = {
+      ref, pin: i, x, z, i: this.joints.length, label, sp, group: g, topGroup: tg, pad, padM, hole, holeM, leg, legM, blob, blobMat, spike, residue, resM, burn, burnM, therm, thermM, topBlob, topFill,
+      legLen: prot, score: null, issues: [], items: [], grade: null, sj: null, _sig: '',
+      get temp() { return this.sj ? this.sj.T : ROOM; },
+      get solder() { return this.sj ? this.sj.rel : 0; },
+      get trimmed() { return this.sj ? this.sj.trimmed || !LONG_LEADS.has(d.type) : false; },
+    };
+    this.joints.push(jt);
+    return jt;
+  }
+
+  // ——————————————————————————— القلب والمراحل
   flip(toBottom) {
     const to = toBottom ? Math.PI : 0;
     if (Math.abs(this.pcb.rotation.z - to) < 1e-3 && !this.flipAnim) { this.flipped = toBottom; return; }
+    const moved = this.sim.disturb();
+    if (moved.length) this.emit('toast', `⚠ قلبت اللوحة والقصدير ما تجمّد في ${moved.map((i) => this.joints[i].label).join('، ')} — صار لحام مهتز`, 'danger');
     this.flipAnim = { from: this.pcb.rotation.z, to, t: 0 };
-    this.flipped = toBottom;
+    this.flipped = toBottom; this.touching = false;
     this.emit('sound', 'flip');
   }
   setPhase(ph) {
@@ -388,12 +431,13 @@ export class SolderBench {
     if (ph === 'insert') { this.flip(false); this.setTool('hand'); }
     if (ph === 'solder') { if (!this.flipped) this.flip(true); this.setTool('iron'); }
     if (ph === 'trim') { if (!this.flipped) this.flip(true); this.setTool('cutter'); }
+    if (ph === 'clean') { if (!this.flipped) this.flip(true); this.setTool('brush'); }
     if (ph === 'test') { if (this.flipped) this.flip(false); this.setTool('hand'); }
     this.selected = null; this.renderHighlights();
     this.emit('update');
   }
 
-  // ——————————————————————————— المؤشر
+  // ——————————————————————————— المؤشر والتفاعل
   setPointer(x, y) {
     const r = this.app.renderer.domElement.getBoundingClientRect();
     const v = new THREE.Vector2((x / r.width) * 2 - 1, -(y / r.height) * 2 + 1);
@@ -401,71 +445,139 @@ export class SolderBench {
     const p = new THREE.Vector3();
     const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -(BOARD_Y + T / 2));
     if (rc.ray.intersectPlane(plane, p)) {
-      p.x = THREE.MathUtils.clamp(p.x, -20, 20); p.z = THREE.MathUtils.clamp(p.z, -13, 13);
-      this.pointer = p;
-      this.pointerLocal = this.pcb.worldToLocal(p.clone());
-    }
+      const inside = Math.abs(p.x) < this.W / 2 + 6 && Math.abs(p.z) < this.D / 2 + 6;
+      this.pointer = inside ? p : null;
+      this.pointerLocal = inside ? this.pcb.worldToLocal(p.clone()) : null;
+    } else { this.pointer = null; this.pointerLocal = null; }
   }
-  jointWorld(j) { return this.pcb.localToWorld(new THREE.Vector3(j.x, this.flipped ? -T / 2 : T / 2, j.z)); }
-  nearest() {
+  jointWorld(j, up = 0) { return this.pcb.localToWorld(new THREE.Vector3(j.x, this.flipped ? -T / 2 - up : T / 2 + up, j.z)); }
+  nearest(maxD = 0.9) {
     if (!this.pointerLocal || !this.flipped || this.flipAnim) return null;
-    let best = null, bd = 0.85;
+    let best = null, bd = maxD;
     for (const j of this.joints) { const d = Math.hypot(j.x - this.pointerLocal.x, j.z - this.pointerLocal.z); if (d < bd) { bd = d; best = j; } }
     return best;
   }
   pointerDown() {
-    if (this.phase === 'insert' || (this.phase === 'test' && !this.flipped)) {
-      if (this.phase === 'insert') return this.clickInsert();
-      const hit = this.partAtPointer();
-      if (hit && this.parts[hit.ref].def.type === 'button') { this.inputs.pressed = true; this.pressRef = hit.ref; this.pressAnim(true); }
+    if (this.phase === 'insert' && this.tool === 'hand') return this.clickInsert();
+    if (this.tool === 'hand') {
+      if (this.phase === 'test' && !this.flipped) { const hit = this.partAtPointer(); if (hit && this.parts[hit.ref].def.type === 'button') { this.inputs.pressed = true; this.pressRef = hit.ref; this.pressAnim(true); } }
       return;
     }
-    if (this.tool === 'cutter') return this.cut();
-    if (!this.flipped) return this.emit('toast', 'اللحام يكون من الوجه الخلفي — اقلب اللوحة أولاً 🔄', 'info');
+    if (!this.flipped) return this.emit('toast', 'الأدوات تشتغل على وجه اللحام — اقلب اللوحة أولاً 🔄', 'info');
+    const j = this.nearest();
+    if (this.tool === 'cutter') return this.cut(j);
+    if (this.tool === 'flux') return this.dabFlux(j);
+    if (this.tool === 'inspect') return this.inspect(j);
+    if (this.tool === 'wick' && this.sim.wickLoad >= this.sim.wickCap - 0.05) return this.emit('toast', 'طرف الفتيل مشبّع بالقصدير — قص الجزء المستعمل («قص الفتيل») واستخدم جزءاً جديداً', 'warn');
     this.touching = true;
   }
-  pointerUp() { this.touching = false; if (this.pressRef) { this.inputs.pressed = false; this.pressAnim(false); this.pressRef = null; } }
+  pointerUp() {
+    if (this.tool === 'pump' && this.touching) this.firePump();
+    this.touching = false;
+    if (this.pressRef) { this.inputs.pressed = false; this.pressAnim(false); this.pressRef = null; }
+  }
   pressAnim(v) { const P = this.parts[this.pressRef]; if (P?.obj) P.obj.position.y = P.obj.userData.finalY - (v ? 0.1 : 0); }
 
-  // ——————————————————————————— القص
-  cut() {
+  // ——————————————————————————— الأدوات
+  clean() { return this.wipeSponge(); }
+  wipeSponge() {
+    const r = this.sim.iron.sponge(this.sponge);
+    this.cleanCount++;
+    if (r === 'dry') { this.emit('toast', '🔥 الإسفنجة ناشفة! الإسفنجة الجافة تحترق وتخرّب الرأس — بلّلها بالماء أولاً', 'danger'); return r; }
+    if (r === 'cold') { this.emit('toast', 'الرأس بارد — التنظيف يكون والكاوية ساخنة', 'info'); return r; }
+    this.sponge = Math.max(0, this.sponge - 0.07);
+    this.ironAnim = { kind: 'sponge', t: 0 };
+    this.emit('sound', 'sizzle');
+    this.emit('toast', 'مسحت الرأس بالإسفنجة المبللة ✨ (لاحظ نزول الحرارة لحظياً — صدمة حرارية)', 'info');
+    return r;
+  }
+  wetSponge() { this.sponge = 1; this.emit('toast', '💧 بلّلت الإسفنجة بماء مقطّر — اعصرها: لازم رطبة مو غرقانة', 'info'); }
+  brassWool() {
+    const r = this.sim.iron.brass(); this.cleanCount++;
+    if (r === 'cold') return this.emit('toast', 'الرأس بارد — استخدم الصوف النحاسي والكاوية ساخنة', 'info');
+    this.ironAnim = { kind: 'wool', t: 0 };
+    this.emit('sound', 'click');
+    this.emit('toast', 'غرزت الرأس في الصوف النحاسي — نظّف الأكسدة بدون صدمة حرارية 👍', 'info');
+  }
+  tipTinner() {
+    const r = this.sim.iron.tinner();
+    if (r === 'cold') return this.emit('toast', 'منشّط الرأس يحتاج رأس ساخن (فوق 250°)', 'info');
+    this.puff(this.ironTipWorld(), 10, 0xffffff); this.emit('sound', 'sizzle');
+    this.emit('toast', '🧪 عالجت الرأس بالمنشّط — رجع يلمع ويمسك القصدير', 'good');
+  }
+  tinTip() {
+    const iron = this.sim.iron;
+    if (iron.T < this.alloy.liquidus) return this.emit('toast', 'الرأس بارد — القصدير ما يذوب', 'info');
+    if (iron.oxid > 0.6) return this.emit('toast', 'الرأس متأكسد بشدة وما يمسك القصدير — نظّفه بالصوف النحاسي أو المنشّط', 'warn');
+    iron.tin = 1; this.wireUsed += 3; this.puff(this.ironTipWorld(), 3);
+    this.emit('toast', 'قصدرت الرأس ✨ — طبقة القصدير تحميه وتنقل الحرارة أسرع', 'info');
+  }
+  setTip(id) { if (!TIPS[id]) return; this.sim.iron.tip = id; this.iron.userData.setTip(id); this.emit('update'); }
+  setWire(d) { this.sim.wire = d; this.emit('update'); }
+  setGlasses(v) { this.glasses = v; this.glassesObj.visible = !v; this.emit('update'); }
+  setExtractor(v) { this.sim.extractor = v; this.emit('sound', 'click'); this.emit('update'); }
+  cutWick() { const was = this.sim.cutWick(); this.emit('sound', 'snip'); this.emit('toast', was > 0.1 ? `✂️ قصيت الجزء المشبّع (${was.toFixed(1)} mm³ قصدير)` : 'الفتيل نظيف أصلاً', 'info'); }
+
+  dabFlux(j) {
+    if (!j) return;
+    const r = this.sim.applyFlux(j.i);
+    this.penAnim = { j, t: 0 };
+    if (r === 'sizzle') { this.emit('sound', 'sizzle'); this.puff(this.jointWorld(j, 0.3), 4, 0xffffff); }
+    this.emit('toast', `💧 فلكس على ${j.label} — ينظّف الأكسدة ويحسّن الترطيب${this.sim.isBridged(j.i) ? '. سخّنها الحين والجسر بينفصل بالتوتر السطحي' : ''}`, 'info');
+  }
+  firePump() {
     const j = this.nearest();
     if (!j) return;
-    if (j.trimmed) return this.emit('toast', 'هذه الرجل مقصوصة ✓', 'info');
-    if (j.solder < 0.3) return this.emit('toast', 'الحم النقطة أولاً ثم قص الرجل — القص قبل اللحام يخلي القطعة تطيح', 'warn');
-    const cutAt = Math.max(0.45, Math.min(1.2, j.solder * 0.55 + 0.35));
-    const piece = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, j.legLen - cutAt, 8), mat('legtin', {}));
-    const w = this.jointWorld(j); piece.position.set(w.x, w.y + cutAt + (j.legLen - cutAt) / 2, w.z); piece.castShadow = true;
-    this.scene.add(piece);
-    this.debris.push({ mesh: piece, v: new THREE.Vector3((Math.random() - 0.5) * 6, 5 + Math.random() * 3, (Math.random() - 0.5) * 6), w: new THREE.Vector3(Math.random() * 8, Math.random() * 8, Math.random() * 8), life: 2.5 });
-    j.legLen = cutAt; j.leg.scale.y = cutAt; j.leg.position.y = cutAt / 2; j.trimmed = true;
-    this.cutter.position.copy(w).add(new THREE.Vector3(0, cutAt + 0.6, 0));
-    this.emit('sound', 'snip');
-    this.emit('update');
+    const r = this.sim.pump(j.i);
+    this.pumpAnim = { t: 0 };
+    this.emit('sound', 'pump');
+    const msg = { ok: `🧹 شفطت القصدير من ${j.label}`, partial: 'شفطت جزء — القصدير كان يتجمد. اضغط والنقطة ذائبة بالكامل', solid: 'القصدير صلب! سخّن النقطة حتى يذوب بالكامل ثم أطلق الشفاط مباشرة', empty: 'ما فيه قصدير هنا' }[r];
+    this.emit('toast', msg, r === 'ok' ? 'info' : 'warn');
   }
-
-  clean() {
-    this.cleanCount = (this.cleanCount || 0) + 1;
-    this.oxid = Math.max(0, this.oxid - 0.85);
-    if (this.tipTemp > 150) this.puff(this.iron.position.clone().add(new THREE.Vector3(0, 0.5, 0)), 6, 0xffffff);
-    this.emit('toast', this.tipTemp > 150 ? 'تمّ تنظيف رأس الكاوية بالإسفنجة المبللة — صار لامع ✨' : 'نظّفت الرأس… لكنه بارد، التنظيف أفضل والكاوية ساخنة', 'info');
-    this.emit('sound', 'sizzle');
+  cut(j) {
+    if (!j) return;
+    const d = this.parts[j.ref].def;
+    if (!LONG_LEADS.has(d.type)) return this.emit('toast', 'أطراف هذي القطعة قصيرة أصلاً (أقل من 2.5mm) — ما تحتاج قص', 'info');
+    if (j.sj.trimmed) return this.emit('toast', 'هذي الرجل مقصوصة ✓', 'info');
+    if (j.sj.vol < 0.3 * j.sj.V.ideal) return this.emit('toast', 'الحم النقطة أولاً ثم قص الرجل — القص قبل اللحام يخلي القطعة تطيح', 'warn');
+    const wasHot = j.sj.T >= this.alloy.solidus - 2;
+    this.sim.trim(j.i);
+    if (wasHot) this.emit('toast', '⚠ قصيت والقصدير ما تجمد — الهز يسبب لحام مهتز. انتظر لين يبرد', 'danger');
+    if (!this.glasses && !this.flags.glassesWarn) { this.flags.glassesWarn = true; this.emit('toast', '🥽 القطعة المقصوصة ممكن تطير لعينك — البس نظارة السلامة', 'warn'); }
+    const len = j.legLen - mm(j.sj.protrusion);
+    const piece = new THREE.Mesh(new THREE.CylinderGeometry(mm(j.sp.lead / 2), mm(j.sp.lead / 2), len, 8), j.legM);
+    const w = this.jointWorld(j, mm(j.sj.protrusion) + len / 2); piece.position.copy(w); piece.castShadow = true;
+    this.scene.add(piece);
+    this.debris.push({ mesh: piece, v: new THREE.Vector3((Math.random() - 0.5) * 30, 18 + Math.random() * 10, (Math.random() - 0.5) * 30), w: new THREE.Vector3(Math.random() * 12, Math.random() * 12, Math.random() * 12), life: 3 });
+    j.legLen = mm(j.sj.protrusion); j.leg.scale.y = j.legLen; j.leg.position.y = j.legLen / 2;
+    this.cutAnim = { t: 0, at: this.jointWorld(j, j.legLen + mm(1.5)) };
+    this.emit('sound', 'snip'); this.emit('update');
+  }
+  inspect(j) {
+    this.inspected = j ? j.i : null;
+    this.emit('inspect', j ? this.jointReport(j) : null);
+    if (j) this.flyTo('joint', j);
+  }
+  jointReport(j) {
+    const s = j.sj, e = this.sim.evaluate(j.i);
+    return { label: j.label, ref: j.ref, score: e.score, grade: e.grade, items: e.items, metrics: { temp: Math.round(s.T), vol: +s.vol.toFixed(2), ideal: +s.V.ideal.toFixed(2), rel: Math.round(s.rel * 100), wet: Math.round(s.wet * 100), leadWet: Math.round(s.leadWet * 100), fill: Math.round(s.fill * 100), angle: s.vol > 0.05 ? s.angle() : null, protrusion: +s.protrusion.toFixed(1), residue: +s.residue.toFixed(2), pad: Math.round(Math.min(100, (s.padDmg / 6) * 100)) } };
   }
   highlight(i) {
-    if (!this.hlRing) { this.hlRing = new THREE.Mesh(new THREE.TorusGeometry(0.85, 0.1, 8, 32), new THREE.MeshBasicMaterial({ color: 0x3ad6ff, transparent: true, opacity: 0.9 })); this.hlRing.rotation.x = Math.PI / 2; this.scene.add(this.hlRing); }
-    this.hlIndex = i;
-    this.hlRing.visible = !!this.joints[i];
+    if (!this.hlRing) { this.hlRing = new THREE.Mesh(new THREE.TorusGeometry(mm(2.4), mm(0.25), 8, 40), new THREE.MeshBasicMaterial({ color: 0x3ad6ff, transparent: true, opacity: 0.9 })); this.hlRing.rotation.x = Math.PI / 2; this.scene.add(this.hlRing); }
+    this.hlIndex = i; this.hlRing.visible = !!this.joints[i];
   }
-  pump() {
-    const j = this.touching ? this.nearest() : null;
-    if (!j) return this.emit('toast', 'ضع الكاوية على النقطة أولاً، ثم استخدم شفاط القصدير', 'warn');
-    if (j.temp < SOLDERS[this.solderType].melt) return this.emit('toast', 'القصدير ما زال صلباً — سخّن النقطة حتى يذوب ثم اشفطه', 'warn');
-    j.solder *= 0.12; j.cold *= 0.1; j.bridged = false; j.score = null; j.issues = [];
-    for (const n of this.neighbors(j)) if (n.bridged) n.bridged = false;
-    this.emit('sound', 'pump');
-    this.emit('toast', `تمّ شفط القصدير من ${j.label} 🧹`, 'info');
+  neighbors(j) { return this.sim.neighbors[j.i].map((k) => this.joints[k]); }
+
+  // ——————————————————————————— الكاميرا
+  flyTo(view, j) {
+    const c = this.controls; if (!c) return;
+    let p, t;
+    if (view === 'bench') { p = new THREE.Vector3(0, mm(380), mm(430)); t = new THREE.Vector3(0, mm(20), mm(-10)); }
+    else if (view === 'station') { const s = this.station.position; p = new THREE.Vector3(s.x - mm(60), mm(160), s.z + mm(240)); t = new THREE.Vector3(s.x, mm(55), s.z); }
+    else if (view === 'joint' && j) { const w = this.jointWorld(j); p = w.clone().add(new THREE.Vector3(-mm(6), mm(26), mm(22))); t = w; }
+    else { p = new THREE.Vector3(-mm(15), BOARD_Y + mm(105), mm(110)); t = new THREE.Vector3(0, BOARD_Y, 0); }
+    this.camTween = { p0: this.camera.position.clone(), p1: p, t0: c.target.clone(), t1: t, k: 0 };
   }
-  neighbors(j) { return this.joints.filter((k) => k !== j && Math.hypot(k.x - j.x, k.z - j.z) < 1.3); }
 
   // ——————————————————————————— الطاقة والاختبار
   clearClips() { for (const o of [...this.clipWires.children]) this.clipWires.remove(o); }
@@ -485,42 +597,41 @@ export class SolderBench {
     this.emit('sound', 'click'); this.emit('update');
   }
   connState(j) {
-    if (j.solder < 0.3 || j.burn > 3) return 'open';
-    if (j.cold / Math.max(0.01, j.solder) > 0.35) return 'flaky';
+    const s = j.sj;
+    if (s.rel < 0.3 || s.padDmg >= 6) return 'open';
+    if (s.wet < 0.55 && s.leadWet < 0.5) return 'open';
+    if (s.disturbed || s.wet < 0.55 || s.leadWet < 0.5 || s.balled > 0.5) return 'flaky';
     return 'ok';
   }
-  /** تقرير الصحة الكهربائية للمشروع */
+  partDead(ref) { const idx = Object.keys(this.parts).indexOf(ref); const sp = SPEC[this.parts[ref].def.type]; return !!(sp?.comp && (this.sim.compDamage[idx] || 0) >= sp.comp.fail); }
   health() {
-    const P = this.project; const parts = {}; const issues = [];
+    const issues = []; const parts = {};
     for (const ref in this.parts) {
       const S = this.parts[ref], d = S.def;
-      const st = { placed: S.placed, reversed: S.placed && d.polar && S.reversed, states: S.joints.map((j) => this.connState(j)) };
-      st.open = st.states.includes('open'); st.flaky = st.states.includes('flaky');
+      const st = { placed: S.placed, reversed: S.placed && d.polar && S.reversed, states: S.joints.map((j) => this.connState(j)), dead: S.placed && this.partDead(ref) };
+      st.open = st.states.includes('open') || st.dead; st.flaky = st.states.includes('flaky');
       parts[ref] = st;
       if (!S.placed) issues.push({ level: 'danger', ref, msg: `${ref} (${d.value}) غير مركّبة` });
       else {
         if (st.reversed) issues.push({ level: 'danger', ref, msg: polarityMsg(d) });
-        S.joints.forEach((j, k) => { const s = st.states[k]; if (s === 'open') issues.push({ level: 'danger', ref, msg: `${j.label}: ${j.solder < 0.3 ? 'غير ملحومة — ما فيه توصيل' : 'الوسادة احترقت/انفصلت'}` }); else if (s === 'flaky') issues.push({ level: 'warn', ref, msg: `${j.label}: لحام بارد — توصيل متقطع (الدائرة تشتغل وتطفي)` }); });
-        S.joints.forEach((j) => { if (!j.trimmed && j.legLen > 1.5) issues.push({ level: 'info', ref, msg: `${j.label}: الرجل ما انقصت — ممكن تلمس شي وتسبب قصر` }); });
+        if (st.dead) issues.push({ level: 'danger', ref, msg: `${ref} تلفت من الحرارة الزائدة — تجاوزت حد ورقة البيانات (مثلاً 260°C لمدة 5 ثوانٍ للـLED)` });
+        S.joints.forEach((j, k) => { const s = st.states[k]; if (s === 'open') issues.push({ level: 'danger', ref, msg: `${j.label}: ${j.sj.rel < 0.3 ? 'غير ملحومة — ما فيه توصيل' : j.sj.padDmg >= 6 ? 'الوسادة انفصلت — المسار مقطوع' : 'لحام بارد بدون ترطيب — ما يوصل'}` }); else if (s === 'flaky') issues.push({ level: 'warn', ref, msg: `${j.label}: توصيل متقطع (لحام بارد/مهتز) — الدائرة تشتغل وتطفي` }); });
+        S.joints.forEach((j) => { if (LONG_LEADS.has(d.type) && !j.sj.trimmed) issues.push({ level: 'info', ref, msg: `${j.label}: الرجل بارزة ${j.sj.protrusion.toFixed(0)}mm — الحد الأقصى 2.5mm (IPC) وممكن تسبب قصر` }); });
       }
     }
-    // الجسور
-    let short = false; const seen = new Set();
-    for (const j of this.joints) if (j.bridged) for (const n of this.neighbors(j)) if (n.bridged) {
-      const key = [j.i, n.i].sort().join('-'); if (seen.has(key)) continue; seen.add(key);
+    let short = false;
+    for (const key of this.sim.bridges) {
+      const [ia, ib] = key.split('-').map(Number); const j = this.joints[ia], n = this.joints[ib];
       const pinOf = (jj) => { const S = this.parts[jj.ref]; const pin = S.reversed && S.def.polar ? reverseMap(S.def)[jj.pin] : jj.pin; return `${jj.ref}.${pin}`; };
       const a = this.netOfPin[pinOf(j)], b = this.netOfPin[pinOf(n)];
       if (a && b && a !== b) {
-        const vg = new Set([a, b]); const isShort = vg.has('VCC') && vg.has('GND');
+        const isShort = a === 'VCC' && b === 'GND' || a === 'GND' && b === 'VCC';
         if (isShort) short = true;
         issues.push({ level: 'danger', ref: j.ref, msg: `جسر قصدير بين ${j.label} و ${n.label} (${a} ↔ ${b})${isShort ? ' = قصر مباشر للبطارية! 🔥' : ' — يخرب عمل الدائرة'}` });
         parts[j.ref].open = true; parts[n.ref].open = true;
       }
     }
-    const h = {
-      ok: (...refs) => refs.every((r) => parts[r] && parts[r].placed && !parts[r].reversed && !parts[r].open),
-      flaky: (...refs) => refs.some((r) => parts[r]?.flaky),
-    };
+    const h = { ok: (...refs) => refs.every((r) => parts[r] && parts[r].placed && !parts[r].reversed && !parts[r].open), flaky: (...refs) => refs.some((r) => parts[r]?.flaky) };
     return { parts, issues, short, h };
   }
   testReport() {
@@ -539,73 +650,210 @@ export class SolderBench {
     this.emit('update');
   }
 
+  /** تقرير الفحص الكامل (IPC‑A‑610 الفئة 2) + النظافة والسلامة */
+  inspection() {
+    const joints = this.joints.map((j) => this.jointReport(j));
+    const board = [];
+    const done = joints.filter((r) => r.score != null);
+    const residue = this.joints.reduce((a, j) => a + j.sj.residue, 0);
+    if (done.length && residue / Math.max(1, done.length) > 0.04) board.push({ level: 'warn', msg: `بقايا فلكس الصنوبر (RMA) على ${this.joints.filter((j) => j.sj.residue > 0.04).length} نقطة — نظّفها بالكحول IPA والفرشاة (البقايا تمتص رطوبة وتسبب تآكل/تسريب)` });
+    else if (done.length) board.push({ level: 'good', msg: 'اللوحة نظيفة من بقايا الفلكس ✓' });
+    const char = this.joints.filter((j) => j.sj.char > 0.4).length; if (char) board.push({ level: 'warn', msg: `فلكس محروق على ${char} نقطة — يحتاج فرك أطول، وخفّف الحرارة` });
+    const long = this.joints.filter((j) => LONG_LEADS.has(this.parts[j.ref].def.type) && !j.sj.trimmed).length;
+    if (long) board.push({ level: 'danger', msg: `${long} رجل أطول من 2.5mm — تخالف حد البروز للفئة 2` });
+    for (const ref in this.parts) { const P = this.parts[ref]; if (P.placed && P.def.polar && P.reversed) board.push({ level: 'danger', msg: polarityMsg(P.def) }); if (P.placed && this.partDead(ref)) board.push({ level: 'danger', msg: `${ref} متضررة حرارياً` }); }
+    if (this.sim.fumes > 6 && !this.sim.extractor) board.push({ level: 'warn', msg: '💨 استنشقت دخان الفلكس بكثرة — شغّل شفاط الدخان (دخان الصنوبر يهيّج الجهاز التنفسي)' });
+    if (this.flags.cutNoGlasses) board.push({ level: 'warn', msg: '🥽 قصيت أرجل بدون نظارة سلامة' });
+    if (this.alloy.lead && done.length) board.push({ level: 'info', msg: '🧼 قصدير بالرصاص: اغسل يدينك بالماء والصابون بعد الشغل ولا تاكل على الطاولة' });
+    const avg = done.length ? Math.round(done.reduce((a, b) => a + b.score, 0) / done.length) : null;
+    const counts = { target: 0, acceptable: 0, indicator: 0, defect: 0 }; done.forEach((r) => counts[r.grade]++);
+    return { joints, board, avg, counts, done: done.length, total: joints.length, alloy: this.alloy.short, tip: this.sim.iron.tip, wire: this.sim.wire };
+  }
+
   // ——————————————————————————— الحلقة
+  ironTipWorld() { return this.iron.localToWorld(new THREE.Vector3(0, 0, 0)); }
   update(dt) {
-    const S = SOLDERS[this.solderType];
-    // تحريك اللوحة والقطع
+    const sim = this.sim, iron = sim.iron, A = this.alloy;
+    // تحريك اللوحة والقطع والكاميرا
     if (this.flipAnim) {
       const f = this.flipAnim; f.t = Math.min(1, f.t + dt / 0.9); const k = f.t < 0.5 ? 2 * f.t * f.t : 1 - Math.pow(-2 * f.t + 2, 2) / 2;
-      this.pcb.rotation.z = f.from + (f.to - f.from) * k; this.pcb.position.y = BOARD_Y + Math.sin(Math.PI * f.t) * 4;
+      this.pcb.rotation.z = f.from + (f.to - f.from) * k; this.pcb.position.y = BOARD_Y + Math.sin(Math.PI * f.t) * 6;
       if (f.t >= 1) { this.flipAnim = null; this.pcb.position.y = BOARD_Y; this.renderHighlights(); }
     }
     for (const ref in this.parts) { const P = this.parts[ref]; if (P.obj && P.anim < 1) { P.anim = Math.min(1, P.anim + dt * 2.5); const e = 1 - Math.pow(1 - P.anim, 3); P.obj.position.y = P.obj.userData.finalY + (1 - e) * 9; } }
-    // الرأس
-    const target = this.powered ? this.setTemp : ROOM;
+    if (this.camTween && this.controls) { const c = this.camTween; c.k = Math.min(1, c.k + dt / 0.9); const e = 1 - Math.pow(1 - c.k, 3); this.camera.position.lerpVectors(c.p0, c.p1, e); this.controls.target.lerpVectors(c.t0, c.t1, e); if (c.k >= 1) this.camTween = null; }
+    // ——— المدخلات للمحاكي
+    const usesIron = ['iron', 'wick', 'pump'].includes(this.tool);
     const j0 = this.nearest();
-    const load = this.touching && j0 ? 0.85 : 1;
-    this.tipTemp += (target * load + ROOM * (1 - load) - this.tipTemp) * (1 - Math.exp(-dt * 0.9));
-    if (this.tipTemp > 250 && !this.tinned) this.oxid = Math.min(1, this.oxid + dt * (this.tipTemp > 400 ? 0.03 : 0.012));
-    this.tinned = Math.max(0, this.tinned - dt * 0.02);
-    const eff = 1 - 0.75 * this.oxid;
-    this.tipMesh.material.color.setHSL(0.6, 0.03, 0.72 - this.oxid * 0.45);
-    // موضع الأدوات
-    const ironActive = this.tool === 'iron' && this.flipped && !this.flipAnim && this.pointer;
-    if (ironActive) {
-      let tgt = this.pointer.clone();
-      if (this.touching && j0) { const w = this.jointWorld(j0); tgt = w.add(new THREE.Vector3(0.38, 0.12 + (j0.trimmed ? j0.legLen * 0.4 : 0.6), 0.2)); }
-      else tgt.y = BOARD_Y + T / 2 + (this.touching ? 0.25 : 1.6);
-      this.iron.position.lerp(tgt, 1 - Math.exp(-dt * 18));
-    } else this.iron.position.lerp(this.ironPark, 1 - Math.exp(-dt * 6));
-    if (this.tool === 'cutter' && this.pointer && !this.flipAnim) this.cutter.position.lerp(this.pointer.clone().add(new THREE.Vector3(0, 4.2, 0)), 1 - Math.exp(-dt * 14));
-    this.tipGlow.material.opacity = Math.max(0, (this.tipTemp - 300) / 300) * 0.6;
-    // المفاصل
-    for (const j of this.joints) {
-      const touched = this.touching && j === j0;
-      const rate = touched ? 1.9 * eff * (j.solder > 0.2 || this.tinned > 0.2 ? 1.6 : 1) : 0;
-      if (touched) { j.temp += (this.tipTemp - j.temp) * (1 - Math.exp(-dt * rate)); j.contact += dt; for (const n of this.neighbors(j)) n.temp += (j.temp - n.temp) * dt * 0.08; }
-      else { j.temp += (ROOM - j.temp) * (1 - Math.exp(-dt * 0.55)); j.contact = Math.max(0, j.contact - dt * 2); }
-      if (j.temp > 395) j.burn += dt * (j.temp - 380) / 40;
-      if (j.contact > 7) j.burn += dt * 0.6;
-      if (j.temp > S.melt && j.flux > 0) j.flux = Math.max(0, j.flux - dt * 0.12 * (j.temp > 380 ? 2.5 : 1));
-      if (this.feeding && touched) {
-        const add = 0.55 * dt;
-        if (j.temp >= S.melt + 25) { j.solder += add; j.flux = Math.min(1.5, j.flux + add * 1.2); if (Math.random() < 0.18) this.puff(this.jointWorld(j).add(new THREE.Vector3(0, 0.8, 0)), 1); }
-        else if (this.tipTemp >= S.melt) { j.solder += add * 0.8; j.cold += add * 0.8; this.tinned = Math.min(1, this.tinned + add); }
-        else if (!this._coldWarned) { this._coldWarned = true; this.emit('toast', 'القصدير ما يذوب — الكاوية باردة. ارفع الحرارة أو انتظر لين تسخن.', 'warn'); }
-      } else if (this.feeding && !touched && this.tipTemp >= S.melt) { this.tinned = Math.min(1, this.tinned + dt * 0.8); this.tipBlob.visible = true; }
-      if (j.solder > 0.2 && j.temp > S.melt && j.flux <= 0 && touched) j.dull = Math.min(1, (j.dull || 0) + dt * 0.25);
-      if (j.cold > 0 && j.temp > S.melt + 30 && j.flux > 0.15) j.cold = Math.max(0, j.cold - dt * 0.6);
-      if (!j.bridged && j.solder > 1.8) for (const n of this.neighbors(j)) if (n.solder > 0.4 || j.solder > 2.3) { j.bridged = n.bridged = true; this.emit('toast', `⚠ جسر قصدير بين ${j.label} و ${n.label}! هذا قصر كهربائي. استخدم الشفاط.`, 'danger'); }
-      this.renderJoint(j, S);
+    const inHand = usesIron && this.flipped && !this.flipAnim && !!this.pointer;
+    iron.inHolder = !inHand;
+    const aimMM = j0 && this.pointerLocal ? Math.hypot(j0.x - this.pointerLocal.x, j0.z - this.pointerLocal.z) * U2MM : 9;
+    const touchIdx = this.touching && usesIron && j0 ? j0.i : -1;
+    const ev = sim.step(dt, { touch: touchIdx, aim: aimMM, feed: this.feeding && this.tool === 'iron', wick: this.tool === 'wick' && touchIdx >= 0 });
+    if (this.feeding && this.tool === 'iron') {
+      this.wireUsed += dt * 3;
+      if (touchIdx < 0 && inHand && iron.T >= A.liquidus && iron.oxid < 0.6) iron.tin = Math.min(1, iron.tin + dt * 1.5);
     }
-    if (!this.feeding && this.tinned < 0.05) this.tipBlob.visible = false;
-    if (this.hlRing?.visible && this.joints[this.hlIndex]) { const w = this.jointWorld(this.joints[this.hlIndex]); this.hlRing.position.set(w.x, w.y + 0.12, w.z); const k = 0.5 + 0.5 * Math.sin(performance.now() / 180); this.hlRing.scale.setScalar(1 + k * 0.25); this.hlRing.material.opacity = 0.5 + k * 0.5; this.hlRing.visible = this.flipped && !this.flipAnim; }
-    // الحطام والدخان
-    for (let i = this.debris.length - 1; i >= 0; i--) {
-      const d = this.debris[i]; d.life -= dt; d.v.y -= 30 * dt; d.mesh.position.addScaledVector(d.v, dt); d.mesh.rotation.x += d.w.x * dt; d.mesh.rotation.z += d.w.z * dt;
-      if (d.mesh.position.y < 0.15) { d.mesh.position.y = 0.15; d.v.multiplyScalar(0.3); d.v.y = Math.abs(d.v.y) * 0.3; d.w.multiplyScalar(0.5); }
-      if (d.life < 0) { this.scene.remove(d.mesh); this.debris.splice(i, 1); }
+    for (const e of ev) this.onSimEvent(e);
+    this.sponge = Math.max(0, this.sponge - dt * 0.0015);
+    // الفرشاة
+    if (this.tool === 'brush' && this.touching && this.pointerLocal && this.flipped) {
+      for (const j of this.joints) if (Math.hypot(j.x - this.pointerLocal.x, j.z - this.pointerLocal.z) < mm(4.2)) sim.clean(j.i, dt);
+      this.scrubT = (this.scrubT || 0) + dt;
     }
-    for (let i = this.smoke.length - 1; i >= 0; i--) {
-      const s = this.smoke[i]; const u = s.userData; u.life -= dt; s.position.y += u.vy * dt; s.position.x += u.vx * dt; s.scale.multiplyScalar(1 + dt * 0.7); s.material.opacity = Math.max(0, u.life * 0.14);
-      if (u.life <= 0) { this.scene.remove(s); s.material.dispose(); this.smoke.splice(i, 1); }
-    }
-    // تشغيل المشروع
+    // ——— الكاوية
+    this.updateIron(dt, j0, inHand, touchIdx, aimMM);
+    this.updateHandTools(dt, j0);
+    this.updateWire(j0, touchIdx);
+    // ——— النقاط
+    for (const j of this.joints) this.renderJoint(j);
+    if (this.hlRing?.visible && this.joints[this.hlIndex]) { const w = this.jointWorld(this.joints[this.hlIndex], 0.01); this.hlRing.position.copy(w); const k = 0.5 + 0.5 * Math.sin(performance.now() / 180); this.hlRing.scale.setScalar(1 + k * 0.2); this.hlRing.material.opacity = 0.5 + k * 0.5; this.hlRing.visible = this.flipped && !this.flipAnim; }
+    // حلقة الهدف
+    this.aimRing.visible = !!(j0 && ['iron', 'wick', 'pump', 'flux', 'cutter', 'inspect'].includes(this.tool));
+    if (this.aimRing.visible) { this.aimRing.position.copy(this.jointWorld(j0, 0.02)); this.aimRing.material.color.set(touchIdx >= 0 ? 0xffb020 : 0x3ad6ff); }
+    this.brushZone.visible = this.tool === 'brush' && !!this.pointer && this.flipped;
+    if (this.brushZone.visible) { this.brushZone.position.copy(this.pointer).add(new THREE.Vector3(0, 0.02, 0)); }
+    // ——— دخان الفلكس
+    if (sim.fumeRate > 0.01 && touchIdx >= 0 && Math.random() < Math.min(0.9, sim.fumeRate * 1.2)) this.puff(this.jointWorld(this.joints[touchIdx], mm(1.5)), 1);
+    this.updateParticles(dt);
+    // ——— المحطة والشفاط
+    this._lcdT = (this._lcdT || 0) + dt;
+    if (this._lcdT > 0.1) { this._lcdT = 0; this.station.userData.draw({ T: iron.T, set: iron.set, on: iron.on, sleeping: iron.sleeping, heating: iron.power > 8, alarm: false }); }
+    const fu = this.fume.userData; if (sim.extractor) fu.fan.rotation.z += dt * 40; fu.led.material.emissiveIntensity = sim.extractor ? 2 : 0;
+    const sp = this.holder.userData.spongeM; sp.color.setRGB(0.91 - this.sponge * 0.16, 0.77 - this.sponge * 0.13, 0.31 - this.sponge * 0.1);
+    this.reel.userData.spool.rotation.x = -this.wireUsed * 0.02;
     this.runProject();
-    this.updateWire();
-    this.drawLCD();
     this._t = (this._t || 0) + dt;
     if (this._t > 0.15) { this._t = 0; this.evaluateAll(); this.emit('update'); }
+  }
+  onSimEvent(e) {
+    const j = e.joint != null ? this.joints[e.joint] : null;
+    switch (e.type) {
+      case 'solderOnTip': this.emit('toast', `⚠ القصدير ذاب على رأس الكاوية مو على ${j.label}! النقطة باردة (${Math.round(j.sj.T)}°) — سخّن الوسادة والرجل أولاً ثم ادخل السلك من الجهة الثانية`, 'warn'); break;
+      case 'wireCold': this.emit('toast', 'السلك ما يذوب — الكاوية باردة. انتظر لين توصل حرارتها', 'warn'); break;
+      case 'bridge': this.emit('toast', `⚠ جسر قصدير بين ${j.label} و ${this.joints[e.other].label}! قصدير زائد. استخدم الفتيل أو فلكس + تسخين`, 'danger'); this.emit('sound', 'err'); break;
+      case 'unbridge': this.emit('toast', `✨ الجسر انفصل بين ${j.label} و ${this.joints[e.other].label} (التوتر السطحي + الفلكس)`, 'good'); break;
+      case 'spike': this.emit('toast', `${j.label}: طلع نتوء/ذيل — الفلكس احترق قبل ما ترفع. أضف فلكس وسخّن ثانية`, 'warn'); break;
+      case 'padLift': this.emit('toast', `💥 ${j.label}: الوسادة انفصلت من التسخين الطويل! (القاعدة: 3–5 ثوانٍ بالكثير)`, 'danger'); this.emit('sound', 'burn'); break;
+      case 'compDamage': this.emit('toast', `🔥 ${j.ref} تضررت من الحرارة — تجاوزت حد ورقة البيانات`, 'danger'); this.emit('sound', 'burn'); break;
+      case 'melt': this.emit('sound', 'pop'); break;
+    }
+  }
+  updateIron(dt, j0, inHand, touchIdx, aimMM) {
+    const iron = this.sim.iron;
+    let pos, q;
+    const dirHand = new THREE.Vector3(0.5, 0.72, 0.48).normalize();
+    if (this.ironAnim) {
+      const a = this.ironAnim; a.t += dt; const hu = this.holder.userData;
+      const tgt = this.holder.localToWorld((a.kind === 'sponge' ? hu.spongeTop : hu.woolTop).clone()).add(new THREE.Vector3(Math.sin(a.t * 18) * mm(10), mm(a.kind === 'wool' ? -4 : 0), 0));
+      pos = tgt; q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(0.3, 0.8, 0.5).normalize());
+      if (a.t > 0.9) this.ironAnim = null;
+    } else if (inHand) {
+      q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), dirHand);
+      if (touchIdx >= 0) {
+        const j = this.joints[touchIdx];
+        // الرأس يلامس الوسادة والرجل: إزاحة صغيرة نحو جهة الكاوية حسب التصويب
+        const off = Math.min(mm(1.2), mm(aimMM * 0.6));
+        pos = this.jointWorld(j, mm(0.35) + (this.tool === 'wick' ? mm(0.55) : 0)).add(new THREE.Vector3(off * 0.7 + mm(0.3), 0, off * 0.5));
+      } else pos = this.pointer.clone().add(new THREE.Vector3(mm(0.3), mm(this.touching ? 1 : 6), 0));
+    } else ({ pos, q } = this.dockIron(false));
+    const k = 1 - Math.exp(-dt * (inHand ? 22 : 7));
+    this.iron.position.lerp(pos, k); this.iron.quaternion.slerp(q, k);
+    // مظهر الرأس: أكسدة (أسود/أزرق) والقصدير يلمع
+    const ox = iron.oxid; const tm = this.iron.userData.tipM;
+    if (this.thermalView) { tm.color.copy(thermal(iron.T)); tm.emissive = thermal(iron.T); tm.emissiveIntensity = 0.8; }
+    else { tm.emissiveIntensity = 0; tm.color.setRGB(0.78 - ox * 0.6, 0.8 - ox * 0.62, 0.84 - ox * 0.55 + (iron.T > 380 ? 0.04 : 0)); tm.roughness = 0.2 + ox * 0.6; }
+    const tb = this.iron.userData.tinBlob; tb.visible = iron.tin > 0.12 && iron.T >= this.alloy.liquidus - 30; tb.scale.setScalar(0.4 + iron.tin * 0.6); tb.scale.y *= 0.75;
+    this.iron.userData.tinM.roughness = iron.T >= this.alloy.liquidus ? 0.04 : 0.3;
+    // الكيبل إلى المحطة
+    this.station.updateMatrixWorld(true);
+    const back = this.iron.localToWorld(new THREE.Vector3(0, this.iron.userData.back, 0));
+    const sock = this.station.localToWorld(this.station.userData.socketWorld.clone());
+    if (!this._cordPrev || this._cordPrev.distanceToSquared(back) > 1e-4) {
+      this._cordPrev = back.clone(); this.cord.geometry.dispose();
+      const dropA = back.clone().add(new THREE.Vector3(0, -mm(10), 0)); const ground = back.clone().lerp(sock, 0.5); ground.y = mm(4);
+      this.cord.geometry = new THREE.TubeGeometry(new THREE.CatmullRomCurve3([back, dropA, ground, sock.clone().add(new THREE.Vector3(0, -mm(8), mm(25))), sock], false, 'centripetal'), 60, mm(2.4), 8);
+    }
+  }
+  updateHandTools(dt, j0) {
+    const lerp = (o, p, r, k) => { o.position.lerp(p, k); o.quaternion.slerp(new THREE.Quaternion().setFromEuler(r), k); };
+    const k = 1 - Math.exp(-dt * 14);
+    const P = this.pointer && this.flipped ? this.pointer : null;
+    // قلم الفلكس
+    if (this.tool === 'flux' && P) {
+      let tip = (j0 ? this.jointWorld(j0, mm(0.2)) : P.clone());
+      if (this.penAnim) { this.penAnim.t += dt; if (this.penAnim.t > 0.45) this.penAnim = null; }
+      const lift = this.penAnim ? 0 : mm(5);
+      const dir = new THREE.Vector3(-0.35, 0.86, 0.36).normalize();
+      const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
+      this.fluxPen.position.lerp(tip.add(new THREE.Vector3(0, lift, 0)), k); this.fluxPen.quaternion.slerp(q, k);
+    } else lerp(this.fluxPen, this.fluxPenRest.pos, this.fluxPenRest.rot, k * 0.6);
+    // فرشاة الكحول
+    if (this.tool === 'brush' && P) {
+      const wob = this.touching ? Math.sin(performance.now() / 60) * mm(2.5) : 0;
+      const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(-0.75, 0.25, 0));
+      const tipLocal = this.brush.userData.tip.clone().applyQuaternion(q);
+      const tgt = P.clone().add(new THREE.Vector3(wob, this.touching ? mm(0.5) : mm(6), 0)).sub(tipLocal);
+      this.brush.position.lerp(tgt, k); this.brush.quaternion.slerp(q, k);
+      this.brush.userData.wet.material.opacity = 0.5;
+    } else { lerp(this.brush, this.brushRest.pos, this.brushRest.rot, k * 0.6); this.brush.userData.wet.material.opacity = 0; }
+    // الشفاط
+    if (this.tool === 'pump' && P) {
+      const at = j0 ? this.jointWorld(j0, mm(0.6)) : P.clone().add(new THREE.Vector3(0, mm(3), 0));
+      const dir = new THREE.Vector3(-0.55, 0.78, 0.28).normalize();
+      const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
+      this.sucker.position.lerp(at.clone().add(dir.clone().multiplyScalar(this.touching ? mm(1) : mm(8))), k); this.sucker.quaternion.slerp(q, k);
+    } else lerp(this.sucker, this.suckerRest.pos, this.suckerRest.rot, k * 0.6);
+    const pl = this.sucker.userData.plunger;
+    if (this.pumpAnim) { this.pumpAnim.t += dt; pl.position.y = mm(144 + 40 * Math.min(1, this.pumpAnim.t * 8)); if (this.pumpAnim.t > 0.9) { this.pumpAnim = null; } }
+    else pl.position.y += (mm(this.tool === 'pump' ? 144 : 184) - pl.position.y) * k * 0.5;
+    // القطّاعة
+    if (this.tool === 'cutter' && P) {
+      const tgt = (j0 ? this.jointWorld(j0, j0.legLen + mm(1)) : P.clone().add(new THREE.Vector3(0, mm(8), 0)));
+      const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(-1.05, 0.5, 0));
+      this.cutter.position.lerp(tgt, k); this.cutter.quaternion.slerp(q, k);
+    } else lerp(this.cutter, this.cutterRest.pos, this.cutterRest.rot, k * 0.6);
+    // الفتيل
+    const wk = this.wickStrip;
+    wk.visible = this.tool === 'wick' && !!P;
+    if (wk.visible) {
+      const at = j0 ? this.jointWorld(j0, mm(0.3)) : P.clone().add(new THREE.Vector3(0, mm(this.touching ? 0.3 : 3), 0));
+      wk.position.lerp(at, k); wk.rotation.set(-0.38, 0.75, 0);
+      const used = wk.userData.used; const L = Math.max(0.5, (this.sim.wickLoad / this.sim.wickCap) * 10);
+      used.scale.z = L; used.position.z = mm(L / 2);
+    }
+  }
+  updateWire(j0, touchIdx) {
+    const out = this.reel.localToWorld(this.reel.userData.outlet.clone());
+    let end;
+    const show = this.tool === 'iron' && this.flipped && !!this.pointer;
+    if (show) {
+      const base = j0 ? this.jointWorld(j0, mm(0.4)) : this.pointer.clone().add(new THREE.Vector3(0, mm(2), 0));
+      const side = new THREE.Vector3(-1, 0.18, 0.15).normalize();
+      end = this.feeding ? base.add(side.multiplyScalar(touchIdx >= 0 ? mm(0.9) : mm(1.4))) : base.add(side.multiplyScalar(mm(9))).add(new THREE.Vector3(0, mm(5), 0));
+      if (this.feeding && touchIdx < 0) end = this.ironTipWorld().add(new THREE.Vector3(-mm(1.2), mm(0.4), 0));
+    } else end = out.clone().add(new THREE.Vector3(mm(25), -mm(16), mm(10)));
+    if (this._wireEnd && this._wireEnd.distanceToSquared(end) < 1e-6) return;
+    this._wireEnd = end.clone();
+    const hand = end.clone().add(new THREE.Vector3(-mm(45), mm(30), mm(25)));
+    const mid = out.clone().lerp(hand, 0.5); mid.y = Math.min(out.y, hand.y) - mm(8);
+    this.wire.geometry.dispose();
+    this.wire.geometry = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(show ? [out, mid, hand, hand.clone().lerp(end, 0.6), end] : [out, out.clone().lerp(end, 0.5).add(new THREE.Vector3(0, -mm(4), 0)), end], false, 'centripetal'), 70, mm(this.sim.wire / 2), 6);
+  }
+  updateParticles(dt) {
+    for (let i = this.debris.length - 1; i >= 0; i--) {
+      const d = this.debris[i]; d.life -= dt; d.v.y -= 60 * dt; d.mesh.position.addScaledVector(d.v, dt); d.mesh.rotation.x += d.w.x * dt; d.mesh.rotation.z += d.w.z * dt;
+      if (d.mesh.position.y < 0.1) { d.mesh.position.y = 0.1; d.v.multiplyScalar(0.3); d.v.y = Math.abs(d.v.y) * 0.3; d.w.multiplyScalar(0.5); }
+      if (d.life < 0) { this.scene.remove(d.mesh); this.debris.splice(i, 1); }
+    }
+    const intake = this.sim.extractor ? this.fume.localToWorld(this.fume.userData.intake.clone()) : null;
+    for (let i = this.smoke.length - 1; i >= 0; i--) {
+      const s = this.smoke[i]; const u = s.userData; u.life -= dt;
+      if (intake) { const toward = intake.clone().sub(s.position); const d = toward.length(); toward.normalize().multiplyScalar(Math.min(60, 900 / (d + 10))); s.position.addScaledVector(toward, dt); if (d < 6) u.life = 0; }
+      else { s.position.y += u.vy * dt; s.position.x += u.vx * dt + Math.sin(u.life * 3 + i) * dt * 0.6; }
+      s.scale.multiplyScalar(1 + dt * 0.8); s.material.opacity = Math.max(0, Math.min(0.32, u.life * 0.18));
+      if (u.life <= 0) { this.scene.remove(s); s.material.dispose(); this.smoke.splice(i, 1); }
+    }
   }
   runProject() {
     const P = this.project;
@@ -621,103 +869,108 @@ export class SolderBench {
     for (const ref in this.parts) { const S = this.parts[ref]; if (S.ledMat) { const v = leds[ref] || 0; S.ledMat.emissiveIntensity = v * 3; if (S.glow) S.glow.material.opacity = v * 0.85; } }
     if (buzz !== this._buzz) { this._buzz = buzz; this.emit('buzz', buzz ? { freq: 2600, level: 0.8 } : null); }
   }
-  puff(pos, n = 1, color = 0xcfd6df) {
+  puff(pos, n = 1, color = 0xd9dee5) {
     for (let i = 0; i < n; i++) {
       const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTexture(), color, transparent: true, opacity: 0.25, depthWrite: false }));
-      s.position.copy(pos).add(new THREE.Vector3((Math.random() - 0.5) * 0.4, 0, (Math.random() - 0.5) * 0.4)); s.scale.setScalar(0.35 + Math.random() * 0.35);
-      s.userData = { vy: 2 + Math.random() * 2, vx: (Math.random() - 0.3) * 0.8, life: 1.4 + Math.random() };
+      s.position.copy(pos).add(new THREE.Vector3((Math.random() - 0.5) * 0.3, 0, (Math.random() - 0.5) * 0.3)); s.scale.setScalar(0.5 + Math.random() * 0.5);
+      s.userData = { vy: 3 + Math.random() * 3, vx: (Math.random() - 0.3) * 1.2, life: 1.6 + Math.random() * 1.2 };
       this.scene.add(s); this.smoke.push(s);
     }
   }
-  renderJoint(j, S) {
-    const v = j.solder;
-    const coldR = v > 0 ? j.cold / v : 0;
-    const vq = Math.round(v * 20) / 20;
-    if (vq !== j.lastVol || j._coldQ !== Math.round(coldR * 10) || j._bq !== j.bridged) {
-      j.lastVol = vq; j._coldQ = Math.round(coldR * 10); j._bq = j.bridged;
+
+  /** شكل الفيليه بأبعاد حقيقية من الحجم وزاوية الترطيب */
+  renderJoint(j) {
+    const s = j.sj; if (!s) return;
+    const A = this.alloy, sp = j.sp;
+    const rl = mm(sp.lead / 2), rp = mm(sp.pad / 2);
+    const molten = s.molten(A);
+    const srcVol = Math.max(0, s.vol - s.fill * s.V.barrel - s.top * s.V.dest);
+    const bridged = this.sim.isBridged(j.i);
+    const sig = [Math.round(srcVol * 40), Math.round(s.wet * 10), Math.round(s.balled * 5), bridged ? 1 : 0, s.spike ? 1 : 0, s.disturbed ? 1 : 0, Math.round(s.top * 5), Math.round(s.leadWet * 5)].join();
+    if (sig !== j._sig) {
+      j._sig = sig;
       j.blob.geometry.dispose();
-      if (v < 0.03) j.blob.geometry = new THREE.BufferGeometry();
+      if (srcVol < 0.02) j.blob.geometry = new THREE.BufferGeometry();
       else {
-        const pts = []; const wet = 1 - Math.min(1, coldR * 1.4);
-        const base = THREE.MathUtils.lerp(0.22, 0.46 + Math.min(0.25, (v - 1) * 0.12), wet) * Math.min(1.15, 0.55 + v * 0.45);
-        const height = 0.25 + Math.min(1.25, v * 0.55); const N = 14;
-        for (let i = 0; i <= N; i++) {
-          const t = i / N; let r;
-          if (wet > 0.5) r = 0.11 + (base - 0.11) * Math.pow(1 - t, 1.8 + (v > 1.5 ? -0.9 : 0));
-          else r = 0.11 + base * Math.sin(Math.PI * (0.15 + t * 0.85)) * 1.25;
-          if (v > 1.6) r *= 1 + (v - 1.6) * 0.35 * Math.sin(Math.PI * t);
-          pts.push(new THREE.Vector2(Math.max(0.111, r), t * height + 0.04));
-        }
-        pts.push(new THREE.Vector2(0.111, height + 0.06));
-        j.blob.geometry = new THREE.LatheGeometry(pts, 32);
+        const N = 22, pts = [];
+        const cover = s.balled > 0.4 || s.wet < 0.4 ? 0.35 + s.wet * 0.4 : Math.min(1, 0.4 + s.wet * 0.62);
+        const rb = rl + (rp - rl) * cover;
+        const rel = s.rel;
+        const prof = (t) => {
+          if (s.balled > 0.4 || s.wet < 0.4) return rl + (rb - rl + mm(0.25)) * Math.sin(Math.PI * (0.18 + t * 0.82)); // كرة لا تبلل
+          if (rel > 1.45) return rl + (rb - rl) * Math.pow(1 - t * t, 0.55);                                        // محدّب
+          return rl + (rb - rl) * Math.pow(1 - t, 1.9 - Math.min(0.7, Math.max(0, rel - 1) * 1.2));                 // مقعّر (الهدف)
+        };
+        let integ = 0; for (let i = 0; i < 40; i++) { const r = prof((i + 0.5) / 40); integ += (r * r - rl * rl) / 40; }
+        const volU = srcVol / (U2MM * U2MM * U2MM);
+        let H = volU / (Math.PI * Math.max(1e-5, integ));
+        H = Math.max(mm(0.08), Math.min(mm(3.2), H));
+        for (let i = 0; i <= N; i++) { const t = i / N; pts.push(new THREE.Vector2(Math.max(rl * 1.01, prof(t)), t * H)); }
+        pts.unshift(new THREE.Vector2(rl * 1.01, 0));
+        j.blob.geometry = new THREE.LatheGeometry(pts, 40);
+        j._H = H;
       }
-      if (j.bridged && !j.bridge) {
-        const n = this.neighbors(j).find((k) => k.bridged);
-        if (n && n.i > j.i) {
-          const dx = n.x - j.x, dz = n.z - j.z;
-          const b = new THREE.Mesh(new THREE.CapsuleGeometry(0.28, Math.hypot(dx, dz) - 0.2, 6, 12), j.blobMat);
-          b.rotation.z = Math.PI / 2; b.position.set(dx / 2, 0.25, -dz / 2); b.rotation.y = -Math.atan2(-dz, dx);
+      // الجسر
+      if (j.bridge) { j.group.remove(j.bridge); j.bridge.geometry.dispose(); j.bridge = null; }
+      for (const n of this.neighbors(j)) {
+        if (n.i > j.i && this.sim.bridges.has(this.sim.bridgeKey(j.i, n.i))) {
+          const dx = n.x - j.x, dz = n.z - j.z, L = Math.hypot(dx, dz);
+          const geo = new THREE.CapsuleGeometry(mm(0.62), Math.max(0.01, L - mm(0.6)), 8, 18); geo.rotateZ(Math.PI / 2); geo.scale(1, 0.55, 0.85);
+          const b = new THREE.Mesh(geo, j.blobMat); b.castShadow = true;
+          b.position.set(dx / 2, mm(0.28), -dz / 2); b.rotation.y = Math.atan2(dz, dx);
           j.group.add(b); j.bridge = b;
         }
       }
-      if (!j.bridged && j.bridge) { j.group.remove(j.bridge); j.bridge = null; }
+      // جهة القطعة
+      j.topBlob.geometry.dispose();
+      if (s.top > 0.05) {
+        const H = mm(0.18 + 0.35 * Math.min(1.2, s.top)); const rb = rl + (rp - rl) * Math.min(1, 0.3 + s.top * 0.5);
+        const pts = []; for (let i = 0; i <= 12; i++) { const t = i / 12; pts.push(new THREE.Vector2(Math.max(rl * 1.01, rl + (rb - rl) * Math.pow(1 - t, 2)), t * H)); }
+        j.topBlob.geometry = new THREE.LatheGeometry(pts, 32);
+      } else j.topBlob.geometry = new THREE.BufferGeometry();
+      j.spike.visible = s.spike; if (s.spike) j.spike.position.y = (j._H || mm(1)) + mm(0.5);
     }
-    const molten = j.temp > S.melt && v > 0.03;
-    j.blobMat.roughness = molten ? 0.14 : Math.min(0.85, 0.3 + coldR * 0.6 + (j.dull || 0) * 0.35 + (j.burn > 2 ? 0.2 : 0));
-    j.blobMat.color.setHSL(0.58, 0.04, molten ? 0.85 : 0.74 - coldR * 0.22 - (j.dull || 0) * 0.15);
-    j.heat.material.opacity = Math.max(0, Math.min(0.7, (j.temp - 80) / 300));
-    j.ring.material.color.setHSL(0.58, 0.05 - Math.min(0.05, j.burn * 0.01), 0.85 - Math.min(0.5, j.burn * 0.1));
-    if (j.burn > 1.5) j.ring.material.color.setHSL(0.07, 0.5, 0.35);
+    // المادة: ذائب = مرآة، بالرصاص = لامع، خالي من الرصاص = ساتان، بارد/مهتز = باهت حبيبي
+    const bad = Math.max(s.balled, s.disturbed ? 0.8 : 0, s.grain, s.wet < 0.5 && s.vol > 0.1 ? 0.7 : 0);
+    const base = A.finish === 'satin' ? 0.4 : 0.16;
+    j.blobMat.roughness = molten ? 0.04 : Math.min(0.9, base + bad * 0.5);
+    const L = molten ? 0.9 : (A.finish === 'satin' ? 0.8 : 0.84) - bad * 0.16;
+    j.blobMat.color.setRGB(L, L + 0.01, L + 0.025);
+    // جهة القطعة: لمعان داخل الثقب
+    j.topFill.material.opacity = Math.min(1, s.fill * 1.1);
+    j.holeM.color.setRGB(0.05 + s.fill * 0.75, 0.05 + s.fill * 0.76, 0.05 + s.fill * 0.78); j.holeM.metalness = s.fill > 0.3 ? 1 : 0; j.holeM.roughness = s.fill > 0.3 ? 0.2 : 1;
+    // بقايا الفلكس والفلكس السائل
+    const res = Math.min(1, s.residue / 0.25), liq = Math.min(1, s.liquidFlux / 0.5);
+    j.resM.opacity = Math.max(res * 0.72, liq * 0.55);
+    j.resM.color.setRGB(0.86 - s.char * 0.55 + liq * 0.1, 0.56 - s.char * 0.4 + liq * 0.28, 0.08 - s.char * 0.04 + liq * 0.22);
+    j.resM.roughness = liq > 0.2 ? 0.02 : 0.25;
+    // الوسادة: تحترق وتنفصل
+    const pd = Math.min(1, s.padDmg / 6);
+    j.burnM.opacity = Math.max(0, (s.padDmg - 2) / 6) * 0.7;
+    if (s.padDmg >= 6) { j.pad.position.y = mm(0.18); j.pad.rotation.z = 0.25; j.padM.color.setRGB(0.75, 0.45, 0.3); } else { j.pad.position.y = 0.006; j.pad.rotation.z = 0; j.padM.color.setRGB(0.7 - pd * 0.1, 0.73 - pd * 0.3, 0.76 - pd * 0.45); }
+    // الكاميرا الحرارية
+    if (this.thermalView) { j.thermM.color.copy(thermal(s.T)); j.thermM.opacity = 0.85; } else j.thermM.opacity = 0;
   }
-  evaluate(j) {
-    const S = SOLDERS[this.solderType];
-    if (j.solder < 0.12) return { score: null, issues: [] };
-    if (j.temp > S.melt) return { score: null, issues: ['ما زال ذائباً — لا تحرك القطعة حتى يبرد'], molten: true };
-    let score = 100; const issues = [];
-    const v = j.solder, coldR = j.cold / v;
-    if (j.bridged) { score -= 55; issues.push('جسر قصدير مع النقطة المجاورة (قصر)'); }
-    if (coldR > 0.35) { score -= 45; issues.push('لحام بارد: القصدير ما بلّل الوسادة — سخّن الوسادة والساق 1–2 ثانية قبل إدخال القصدير'); }
-    else if (coldR > 0.12) { score -= 18; issues.push('ترطيب ضعيف جزئياً'); }
-    if (v < 0.5) { score -= 40; issues.push('قصدير قليل جداً — الوصلة ضعيفة'); }
-    else if (v < 0.75) { score -= 14; issues.push('القصدير أقل من المثالي'); }
-    else if (v > 2.0) { score -= 32; issues.push('كتلة قصدير زائدة (Blob)'); }
-    else if (v > 1.45) { score -= 14; issues.push('قصدير زائد قليلاً'); }
-    if (j.burn > 3) { score -= 35; issues.push('حرارة زائدة: الوسادة احترقت أو انفصلت'); }
-    else if (j.burn > 1.2) { score -= 12; issues.push('تسخين طويل/حار — خطر على الوسادة والقطعة'); }
-    if ((j.dull || 0) > 0.5) { score -= 10; issues.push('سطح باهت: احترق الفلكس من كثرة إعادة التسخين'); }
-    return { score: Math.max(0, Math.round(score)), issues };
+  evaluateAll() {
+    for (const j of this.joints) {
+      const e = this.sim.evaluate(j.i);
+      j.score = e.score; j.grade = e.grade; j.items = e.items; j.issues = e.items.filter((f) => f.level !== 'target').map((f) => f.msg); j.molten = !!e.molten;
+    }
+    if (this.inspected != null && this.joints[this.inspected]) this.emit('inspect', this.jointReport(this.joints[this.inspected]));
   }
-  evaluateAll() { for (const j of this.joints) Object.assign(j, this.evaluate(j)); }
   summary() {
-    const done = this.joints.filter((j) => j.score != null);
+    const ins = this.inspection();
+    const iron = this.sim.iron;
     const s = {
-      project: this.project.title, phase: this.phase, solder: SOLDERS[this.solderType].name, setTemp: this.setTemp, tipTemp: Math.round(this.tipTemp), tipOxidation: Math.round(this.oxid * 100) + '%',
-      parts: Object.entries(this.parts).map(([ref, p]) => ({ ref, value: p.def.value, placed: p.placed, reversed: p.placed && p.def.polar ? p.reversed : undefined })),
-      joints: this.joints.map((j) => ({ pad: j.label, volume: +j.solder.toFixed(2), score: j.score, issues: j.issues, trimmed: j.trimmed })),
-      average: done.length ? Math.round(done.reduce((a, b) => a + b.score, 0) / done.length) : null, done: done.length, total: this.joints.length,
+      project: this.project.title, phase: this.phase, alloy: this.alloy.name, tip: TIPS[iron.tip].name, wireDiameter: this.sim.wire + 'mm',
+      setTemp: iron.set, tipTemp: Math.round(iron.T), tipOxidation: Math.round(iron.oxid * 100) + '%', tipTinned: Math.round(iron.tin * 100) + '%', sponge: Math.round(this.sponge * 100) + '% wet',
+      safety: { glasses: this.glasses, fumeExtractor: this.sim.extractor, fumeExposure: +this.sim.fumes.toFixed(1) },
+      parts: Object.entries(this.parts).map(([ref, p]) => ({ ref, value: p.def.value, placed: p.placed, reversed: p.placed && p.def.polar ? p.reversed : undefined, heatDamaged: p.placed ? this.partDead(ref) : undefined })),
+      joints: ins.joints.map((r, i) => ({ pad: r.label, grade: r.grade, score: r.score, preheatSeconds: this.joints[i].sj.preheat >= 0 ? +this.joints[i].sj.preheat.toFixed(1) : null, maxTemp: Math.round(this.joints[i].sj._maxT), ...r.metrics, findings: r.items.map((f) => `${f.level}: ${f.msg}`) })),
+      board: ins.board.map((b) => b.msg), average: ins.avg, done: ins.done, total: ins.total, ipcCounts: ins.counts,
     };
     if (this.project.run) { const r = this.testReport(); s.test = { battery: this.batteryOn, power: this.powerOn, problems: r.issues.map((i) => i.msg), notes: r.notes }; }
     return s;
-  }
-  updateWire() {
-    const tipW = this.iron.localToWorld(new THREE.Vector3(0, 0.15, 0));
-    const start = new THREE.Vector3(-25, 5, -11);
-    const j = this.nearest();
-    const show = this.tool === 'iron' && this.flipped;
-    this.wire.visible = show;
-    if (!show) return;
-    const end = this.feeding ? (this.touching && j ? this.jointWorld(j).add(new THREE.Vector3(-0.35, 0.35, -0.1)) : tipW.clone().add(new THREE.Vector3(-0.3, 0.1, 0))) : tipW.clone().add(new THREE.Vector3(-3.5, 2, -1.5));
-    const mid = start.clone().lerp(end, 0.6); mid.y += 4;
-    this.wire.geometry.dispose();
-    this.wire.geometry = new THREE.TubeGeometry(new THREE.QuadraticBezierCurve3(start, mid, end), 24, 0.09, 6, false);
-  }
-  drawLCD() {
-    const c = this.lcdCanvas.getContext('2d');
-    c.fillStyle = '#071a12'; c.fillRect(0, 0, 512, 256);
-    c.fillStyle = this.tipTemp > this.setTemp - 10 ? '#3dff9a' : '#ffb84a';
-    c.font = 'bold 120px monospace'; c.textAlign = 'center'; c.fillText(Math.round(this.tipTemp) + '°', 256, 140);
-    c.font = 'bold 36px monospace'; c.fillStyle = '#7fd8ff'; c.fillText('SET ' + this.setTemp + '°C', 256, 210);
-    this.lcdTex.needsUpdate = true;
   }
 }
 

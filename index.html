@@ -130,27 +130,44 @@
           <div id="shBag" class="bag"></div>
           <button id="shToSolder" class="c-btn mint wide">🔄 اقلب اللوحة وابدأ اللحام</button>
         </section>
-        <section id="shIron" class="sh-sec">
-          <label>حرارة الكاوية: <b id="shSetT">340°C</b></label>
-          <input id="shTemp" type="range" min="200" max="450" step="5" value="340" />
+        <section id="shStation" class="sh-sec">
+          <div class="st-lcd"><div><small>الرأس</small><b id="stT">25°</b></div><div><small>المضبوط</small><b id="stSet">340°</b></div><div><small>السخان</small><b id="stW">0W</b></div></div>
+          <div class="st-ctl"><button id="stDown" class="c-btn sm">▼</button><input id="shTemp" type="range" min="200" max="480" step="5" value="340" aria-label="حرارة الكاوية" /><button id="stUp" class="c-btn sm">▲</button><button id="stOn" class="c-btn sm mint" title="تشغيل/إطفاء المحطة">⏻</button></div>
           <div class="sh-ideal" id="shIdeal"></div>
-          <select id="shType"></select>
-          <div class="sh-read">
-            <div><small>الرأس</small><b id="shTip">25°</b></div>
-            <div><small>النقطة</small><b id="shPad">—</b></div>
-            <div><small>أكسدة الرأس</small><div class="bar"><i id="shOx"></i></div></div>
+          <div class="st-grid">
+            <label>السبيكة<select id="shType"></select></label>
+            <label>رأس الكاوية<select id="shTipSel"></select></label>
+            <label>قطر السلك<select id="shWire"></select></label>
+            <label class="chk"><input type="checkbox" id="shSleep" checked /> سكون في الحامل (200°)</label>
           </div>
-          <div class="sh-btns">
-            <button id="shClean" class="c-btn sky">🧽 نظّف</button>
-            <button id="shPump" class="c-btn">🧹 شفاط</button>
-            <button id="shNew" class="c-btn">🔄 من جديد</button>
+          <div class="sh-bars">
+            <div><small>أكسدة الرأس</small><div class="bar"><i id="shOx"></i></div></div>
+            <div><small>قصدرة الرأس</small><div class="bar tin"><i id="shTin"></i></div></div>
+            <div><small>رطوبة الإسفنجة</small><div class="bar water"><i id="shWet"></i></div></div>
+          </div>
+          <div class="sh-btns5">
+            <button id="shClean" class="c-btn sky" title="مسح الرأس بالإسفنجة المبللة">🧽 إسفنجة</button>
+            <button id="shWetBtn" class="c-btn" title="بلّل الإسفنجة">💧 بلّل</button>
+            <button id="shBrass" class="c-btn yellow" title="صوف نحاسي — بدون صدمة حرارية">🟨 صوف</button>
+            <button id="shTinner" class="c-btn" title="منشّط الرأس للأكسدة الشديدة">🧪 منشّط</button>
+            <button id="shTinTip" class="c-btn mint" title="قصدر الرأس">✨ قصدر</button>
+          </div>
+          <div class="sh-safety">
+            <button id="shGlasses" class="tog">🥽 نظارة</button>
+            <button id="shFume" class="tog">🌀 شفاط الدخان</button>
+            <button id="shThermal" class="tog">🌡️ حراري</button>
+            <div class="fume-meter" title="التعرض لدخان الفلكس"><small>💨 دخان</small><div class="bar smoke"><i id="shFumes"></i></div></div>
           </div>
           <p class="sh-tip" id="shTipText"></p>
-          <button id="shToTrim" class="c-btn mint wide">✂️ التالي: قص الأرجل</button>
         </section>
         <section id="shTrim" class="sh-sec">
-          <p class="sh-help">بالقطّاعة، انقر على كل رجل طويلة بعد لحامها. القص قريب من النقطة بدون ما تجرح القصدير.</p>
+          <p class="sh-help">بالقطّاعة المستوية، قص كل رجل طويلة <b>بعد</b> ما يتجمد لحامها. حد البروز للفئة 2 في IPC = 2.5mm بالكثير.</p>
           <div class="bar big"><i id="shTrimBar"></i></div><p class="sh-help" id="shTrimTxt"></p>
+          <button id="shToClean" class="c-btn mint wide">🧴 التالي: التنظيف بالكحول</button>
+        </section>
+        <section id="shClean" class="sh-sec">
+          <p class="sh-help">فلكس الصنوبر (RMA) يترك بقايا صفراء لزجة تمتص الرطوبة. افرك اللوحة بالفرشاة والكحول IPA 99% (اضغط واسحب على النقاط) لين تختفي.</p>
+          <div class="bar big res"><i id="shResBar"></i></div><p class="sh-help" id="shResTxt"></p>
           <button id="shToTest" class="c-btn mint wide">⚡ التالي: الاختبار</button>
         </section>
         <section id="shTest" class="sh-sec">
@@ -158,11 +175,18 @@
           <div id="shInputs"></div>
           <ul id="shReport"></ul>
         </section>
-        <button id="shAsk" class="c-btn pink wide">✨ قيّم شغلي</button>
+        <div class="sh-foot"><button id="shIPC" class="c-btn yellow">📋 تقرير الفحص IPC</button><button id="shAsk" class="c-btn pink">✨ قيّم شغلي</button><button id="shNew" class="c-btn" title="لوحة جديدة">🔄</button></div>
       </div>
       <div class="panel sh-joints"><h4>النقاط <span id="shAvg"></span></h4><ul id="shList"></ul></div>
     </div>
-    <button id="feedBtn" class="solder-only hidden">🧵 قصدير<br/><small>اضغط مطولاً (أو Space)</small></button>
+    <div id="shLive" class="solder-only hidden"></div>
+    <div id="shInspect" class="panel hidden"></div>
+    <div id="shBelt" class="solder-only hidden">
+      <div class="belt-tools" id="shTools"></div>
+      <button id="feedBtn" class="solder-only hidden" title="اضغط مطولاً لتغذية سلك القصدير">🧵 قصدير<small>مطوّل • Space</small></button>
+      <button id="shCutWick" class="c-btn sm hidden">✂️ قص الفتيل</button>
+      <div class="belt-views"><button data-sv="work" title="منظر العمل">🎯</button><button data-sv="bench" title="الطاولة كاملة">🗺️</button><button data-sv="station" title="المحطة">🖥️</button></div>
+    </div>
   </main>
 
   <section id="code" class="hidden">
@@ -267,6 +291,10 @@
     <h2>📦 مشاريع اللحام</h2><p class="li-goal">كل مشروع لوحة PCB حقيقية بقطع حقيقية: ركّب ← الحم ← قص ← شغّل. لو لحامك سيء، الدائرة ما تشتغل!</p>
     <div id="projList" class="proj-list"></div>
     <div class="modal-btns"><button id="projClose" class="c-btn">إغلاق</button></div>
+  </div></div>
+  <div id="ipcModal" class="modal hidden"><div class="modal-card wide-card ipc-card">
+    <div class="ipc-head"><h2>📋 تقرير الفحص — IPC‑A‑610 الفئة 2</h2><button id="ipcClose" class="mini-btn">✕</button></div>
+    <div id="ipcBody"></div>
   </div></div>
   <div id="toasts"></div>
   <div id="loading"><div class="ld"><svg class="logo pulse"><use href="#mascot"/></svg><p id="loadTxt">جاري تجهيز الطاولة…</p><div class="load-bar"><i id="loadBar"></i></div></div></div>

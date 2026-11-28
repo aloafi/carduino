@@ -172,7 +172,7 @@ body.in-lesson #statusbar .group:last-child { display: none; }
 .sh-joints { padding: 10px 12px; overflow: auto; flex: 1 1 auto; min-height: 80px; }
 .sh-joints h4 { margin: 0 0 6px; font-size: 15px; display: flex; justify-content: space-between; font-weight: 800; }
 .sh-joints ul { list-style: none; margin: 0; padding: 0; font-size: 13px; }
-.sh-joints li { display: grid; grid-template-columns: 54px 40px 1fr; gap: 6px; padding: 5px 0; border-bottom: 2px dashed #eee3c9; align-items: start; font-weight: 500; }
+.sh-joints li { display: grid; grid-template-columns: 54px auto 28px 1fr; gap: 6px; cursor: pointer; padding: 5px 0; border-bottom: 2px dashed #eee3c9; align-items: start; font-weight: 500; }
 .sh-joints li b { font-family: var(--mono); }
 .sc-g { color: #0d8a5a; } .sc-m { color: #b06d00; } .sc-b { color: #d0103a; }
 #feedBtn { position: absolute; bottom: 22px; left: 50%; transform: translateX(-50%); z-index: 6; padding: 12px 30px; font-size: 18px; font-weight: 800; border-radius: 20px; background: #dfe5ec; color: var(--ink); border: var(--b); box-shadow: var(--sh); user-select: none; -webkit-user-select: none; touch-action: none; line-height: 1.3; }
@@ -369,7 +369,7 @@ body.mode-lab .solder-only { display: none !important; }
 .sh-top { display: flex; justify-content: space-between; align-items: center; }
 .sh-top h3 { margin: 0; }
 .sh-proj { font-weight: 800; margin: 6px 0; font-size: 15px; background: var(--cream); border: 2px solid var(--ink); border-radius: 12px; padding: 5px 10px; }
-.sh-steps { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; margin: 8px 0; }
+.sh-steps { display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px; margin: 8px 0; }
 .sh-steps button { border: 2px solid var(--ink); border-radius: 10px; background: var(--paper); font-size: 12px; font-weight: 800; padding: 5px 2px; }
 .sh-steps button.cur { background: var(--yellow); box-shadow: 2px 2px 0 var(--ink); }
 .sh-steps button.done { background: var(--mint); }
@@ -579,3 +579,68 @@ body.boards-open #toasts { top: 76px; }
 }
 @media (max-width: 1100px) and (min-width: 641px) { .home-cards { grid-template-columns: repeat(2, 1fr); } }
 .sb-sep { width: 2px; height: 22px; background: rgba(27,27,47,.15); margin: 0 4px; display: inline-block; }
+
+/* ——— ورشة اللحام الواقعية ——— */
+#solderHud .sh-main { overflow-y: auto; max-height: calc(100vh - 230px); }
+.st-lcd { display: grid; grid-template-columns: 1.3fr 1fr 1fr; gap: 6px; background: #0b1f17; border: 2.5px solid var(--ink); border-radius: 14px; padding: 8px; margin: 6px 0 8px; }
+.st-lcd div { text-align: center; } .st-lcd small { display: block; color: #8fd8b8; font-size: 10.5px; font-weight: 700; }
+.st-lcd b { font-family: var(--mono); color: #ffb84a; font-size: 20px; } .st-lcd div:first-child b { font-size: 26px; }
+.st-lcd b.ok { color: #59ffb0; } .st-lcd b.sleep { color: #c9a7ff; } .st-lcd b.warm { color: #ffb84a; } #stSet { color: #7fd8ff; } #stW { color: #ff9a7a; }
+.st-ctl { display: grid; grid-template-columns: auto 1fr auto auto; gap: 6px; align-items: center; }
+.st-ctl input { accent-color: var(--orange); }
+.st-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 8px; margin: 6px 0; }
+.st-grid label { margin: 0 !important; font-size: 11.5px !important; } .st-grid select { font-size: 12px; padding: 3px; margin-top: 2px; }
+.st-grid label:first-child { grid-column: 1 / -1; }
+.st-grid .chk { display: flex !important; align-items: center; gap: 5px; align-self: end; } .st-grid .chk input { width: auto; }
+.sh-bars { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin: 4px 0 8px; } .sh-bars small { font-size: 10.5px; font-weight: 700; color: var(--ink2); }
+.sh-bars .bar { margin-top: 2px; }
+.bar.tin i { background: linear-gradient(90deg, #b9c0c8, #eef1f4); } .bar.water i { background: linear-gradient(90deg, #7fc8ff, #2b8ee8); }
+.bar.smoke i { background: linear-gradient(90deg, #cfd5dc, #6b7280); } .bar.flux i { background: linear-gradient(90deg, #e9c46a, #c98a1c); }
+.bar.res i { background: linear-gradient(90deg, #c98a1c, var(--mint)); }
+#shOx { background: linear-gradient(90deg, #9aa3ad, #222) !important; }
+.sh-btns5 { display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px; } .sh-btns5 .c-btn { font-size: 11.5px; padding: 6px 2px; box-shadow: 2px 2px 0 var(--ink); }
+.sh-safety { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 4px; margin-top: 8px; align-items: center; }
+.sh-safety .tog { border: 2px solid var(--ink); border-radius: 10px; background: var(--paper); font-weight: 800; font-size: 11.5px; padding: 5px 2px; }
+.sh-safety .tog.on { background: var(--mint); box-shadow: 2px 2px 0 var(--ink); }
+.fume-meter { grid-column: 1 / -1; display: grid; grid-template-columns: auto 1fr; gap: 6px; align-items: center; } .fume-meter small { font-size: 11px; font-weight: 700; } .fume-meter .bar { margin: 0; }
+.sh-foot { display: grid; grid-template-columns: 1fr 1fr auto; gap: 6px; margin-top: 10px; } .sh-foot .c-btn { font-size: 12.5px; padding: 7px 4px; }
+#shBelt { position: absolute; bottom: 14px; left: 50%; transform: translateX(-50%); z-index: 6; display: flex; gap: 10px; align-items: center; background: var(--paper); border: var(--b); border-radius: 22px; box-shadow: var(--sh); padding: 6px 10px; max-width: calc(100% - 330px); margin-left: 160px; }
+#shBelt #feedBtn small { display: block; font-size: 10px; }
+#solderHud ~ #shBelt { }
+.belt-tools { display: flex; gap: 4px; overflow-x: auto; }
+.belt-tools button { display: flex; flex-direction: column; align-items: center; border: 2px solid transparent; border-radius: 12px; background: none; padding: 2px 4px; min-width: 44px; position: relative; font-weight: 800; }
+.belt-tools button i { font-style: normal; font-size: 21px; line-height: 1.1; } .belt-tools button span { font-size: 11px; }
+.belt-tools button kbd { position: absolute; top: 1px; inset-inline-end: 3px; font-size: 9px; color: var(--ink2); font-family: var(--mono); }
+.belt-tools button.on { background: var(--yellow); border-color: var(--ink); box-shadow: 2px 2px 0 var(--ink); }
+#shBelt #feedBtn { position: static; transform: none; padding: 6px 12px; font-size: 14px; white-space: nowrap; border-radius: 16px; box-shadow: 3px 3px 0 var(--ink); }
+#shBelt #feedBtn.down { transform: translate(2px, 2px); box-shadow: none; }
+.belt-views { display: flex; gap: 3px; } .belt-views button { border: 2px solid var(--ink); border-radius: 10px; background: var(--cream); font-size: 15px; padding: 3px 7px; }
+#shLive { position: absolute; top: 14px; right: 14px; left: auto; z-index: 5; background: rgba(255,255,255,.95); border: var(--b); border-radius: 16px; box-shadow: var(--sh); padding: 8px 12px; display: grid; grid-template-columns: auto auto; gap: 2px 14px; min-width: 230px; font-size: 13px; }
+#shLive > b { font-family: var(--mono); font-size: 14px; } #shLive > span { font-weight: 800; text-align: end; }
+#shLive .lv { display: contents; } #shLive .lv small { font-weight: 700; color: var(--ink2); } #shLive .lv b { font-family: var(--mono); text-align: end; }
+#shLive .lv .bar { margin-top: 5px; } #shLive b.good { color: #0d8a5a; } #shLive b.mid { color: #c77700; } #shLive b.bad { color: #d62828; }
+#shInspect { position: absolute; top: 14px; right: 14px; z-index: 7; width: 340px; padding: 12px; max-height: calc(100% - 110px); overflow: auto; }
+.ins-head { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; } .ins-head b { flex: 1; font-size: 16px; }
+.ins-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 5px; } .ins-grid div { background: var(--cream); border: 2px solid var(--ink); border-radius: 10px; padding: 3px; text-align: center; }
+.ins-grid small { display: block; font-size: 10px; font-weight: 700; color: var(--ink2); } .ins-grid b { font-family: var(--mono); font-size: 13.5px; }
+.ins-items { list-style: none; padding: 0; margin: 8px 0; font-size: 12.5px; line-height: 1.6; } .ins-items li { padding: 4px 8px; border-radius: 8px; margin-bottom: 4px; background: #f4f1e8; }
+.ins-items li.defect { background: #ffe1e1; } .ins-items li.acceptable { background: #fff4d6; } .ins-items li.indicator { background: #efe6ff; } .ins-items li.target { background: #dcf7e9; }
+.gchip { font-size: 10.5px; font-weight: 800; border: 1.5px solid var(--ink); border-radius: 8px; padding: 0 6px; background: #eee; white-space: nowrap; align-self: start; }
+.gchip.g-target { background: var(--mint); } .gchip.g-ok { background: var(--yellow); } .gchip.g-ind { background: #cbb6ff; } .gchip.g-def { background: var(--red); color: #fff; }
+.ipc-card { max-width: 1000px; } .ipc-head { display: flex; justify-content: space-between; align-items: center; } .ipc-head h2 { margin: 0; }
+.ipc-sum { display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px; margin: 12px 0 6px; } .ipc-sum div { background: var(--cream); border: 2.5px solid var(--ink); border-radius: 14px; text-align: center; padding: 6px; }
+.ipc-sum b { display: block; font-size: 24px; font-family: var(--mono); } .ipc-sum b.bad { color: #d62828; } .ipc-sum small { font-weight: 700; color: var(--ink2); }
+.ipc-meta, .ipc-note { font-size: 12.5px; color: var(--ink2); } .ipc-board { list-style: none; padding: 0; margin: 6px 0 10px; font-size: 13.5px; } .ipc-board li { padding: 5px 10px; border-radius: 10px; margin-bottom: 4px; background: #f4f1e8; }
+.ipc-board li.danger { background: #ffe1e1; } .ipc-board li.warn { background: #fff4d6; } .ipc-board li.good { background: #dcf7e9; }
+.ipc-scroll { max-height: 46vh; overflow: auto; border: 2px solid var(--ink); border-radius: 12px; }
+.ipc-t { width: 100%; border-collapse: collapse; font-size: 12.5px; } .ipc-t th { position: sticky; top: 0; background: var(--yellow); padding: 6px; border-bottom: 2px solid var(--ink); }
+.ipc-t td { padding: 5px 6px; border-bottom: 1px dashed #e4dcc6; text-align: center; font-family: var(--mono); } .ipc-t td:first-child { font-weight: 800; } .ipc-t td.fx { text-align: start; font-family: inherit; font-size: 12px; min-width: 260px; }
+body.wear-glasses #stage::after { content: ''; position: absolute; inset: 0; pointer-events: none; z-index: 4; box-shadow: inset 0 0 90px 30px rgba(120,180,255,.16); border: 10px solid rgba(30,136,229,.18); border-radius: 40px; }
+@media (max-width: 860px) {
+  #shBelt { max-width: calc(100% - 16px); bottom: auto; top: 8px; padding: 4px 6px; gap: 6px; }
+  .belt-tools button { min-width: 40px; padding: 2px 3px; } .belt-tools button span, .belt-tools kbd { display: none; }
+  .belt-views { display: none; } #shLive { top: 70px; min-width: 0; font-size: 11.5px; padding: 6px 8px; }
+  #shInspect { top: 70px; left: 8px; right: 8px; width: auto; }
+  .ipc-sum { grid-template-columns: repeat(3, 1fr); }
+  #solderHud .sh-main { max-height: none; }
+}
