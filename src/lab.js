@@ -1,9 +1,10 @@
 // ومضة — المختبر: الطاولة، المكونات، التوصيل، والمحاكاة الحية
 import * as THREE from 'three';
 import {
-  makeBench, makeBreadboard, makeArduino, makePi, makeBattery, makeResistor, makeLED, makeButton, makeBuzzer,
-  makePot, makeLDR, makeWire, BB, ARD, PI, piPinPos, BAT, WIRE_COLORS, glowTexture,
+  makeBench, makeBreadboard, makeBattery, makeResistor, makeLED, makeButton, makeBuzzer,
+  makePot, makeLDR, makeWire, BB, BAT, WIRE_COLORS, glowTexture,
 } from './models.js';
+import { makeLabArduino, makeLabPi, LAB_ARD_DIGITAL, LAB_ARD_POWER } from './boards/labBoards.js';
 import { simulate, LED_COLORS, formatI, formatOhms, COMP_NAMES, ltr } from './sim.js';
 import { PI_HEADER } from './pi.js';
 import { makeMultimeter, makeTray, makeCutters, makeUsbCable, ghostify, ghostPulse, textSprite, TRAY } from './props.js';
@@ -56,15 +57,15 @@ export class Lab {
   build() {
     this.root.add(makeBench());
     this.bb = makeBreadboard(); this.root.add(this.bb);
-    this.ard = makeArduino(); this.ard.position.copy(ARD_POS); this.root.add(this.ard);
-    this.pi = makePi(); this.pi.position.copy(PI_POS); this.root.add(this.pi);
+    this.ard = makeLabArduino(); this.ard.position.copy(ARD_POS); this.root.add(this.ard);
+    this.pi = makeLabPi(); this.pi.position.copy(PI_POS); this.root.add(this.pi);
     this.bat = makeBattery(); this.bat.rotation.x = -Math.PI / 2;
     this.batHolder = new THREE.Group(); this.batHolder.add(this.bat); this.batHolder.rotation.y = -Math.PI / 2; this.batHolder.position.copy(BAT_POS); this.root.add(this.batHolder);
     this.dmm = makeMultimeter(); this.dmm.position.copy(DMM_POS); this.dmm.rotation.y = -0.12; this.root.add(this.dmm);
     this.tray = makeTray(); this.tray.position.copy(TRAY_POS); this.root.add(this.tray);
     this.trayItems = new THREE.Group(); this.root.add(this.trayItems);
     const cut = makeCutters(); cut.position.set(-60, 0, 36); cut.rotation.y = 0.7; this.root.add(cut);
-    const usbP = [[-52.4, 3.15, -5.2], [-58.2, 3.15, -5.2], [-62, 2.6, -5.6], [-67, 0.9, -9], [-74, 0.8, -16], [-84, -0.5, -22], [-104, -1, -26]].map((a) => new THREE.Vector3(...a));
+    const usbP = [[-55.4, 4.0, -6.0], [-60.2, 4.0, -6.0], [-63.5, 3.0, -6.4], [-67, 0.9, -9], [-74, 0.8, -16], [-84, -0.5, -22], [-104, -1, -26]].map((a) => new THREE.Vector3(...a));
     this.root.add(makeUsbCable(usbP));
     this.root.updateMatrixWorld(true);
 
@@ -78,11 +79,11 @@ export class Lab {
 
     const ardNet = (k) => (/^GND/.test(k) ? 'ard:GND' : k === 'SDA' ? 'ard:A4' : k === 'SCL' ? 'ard:A5' : k === 'IOREF' ? 'ard:5V' : 'ard:' + k);
     const ardLabel = (k) => (/^GND/.test(k) ? 'GND' : k === 'SDA' ? 'SDA (A4)' : k === 'SCL' ? 'SCL (A5)' : k);
-    for (const k in ARD.digital) T('ard:' + k, ardNet(k), this.ard.localToWorld(new THREE.Vector3(ARD.digital[k], ARD.top + ARD.headerH, ARD.zDig)), 'ard', 'أردوينو ' + ardLabel(k));
-    for (const k in ARD.power) T('ard:' + k, ardNet(k), this.ard.localToWorld(new THREE.Vector3(ARD.power[k], ARD.top + ARD.headerH, ARD.zPow)), 'ard', 'أردوينو ' + ardLabel(k));
+    this.root.updateMatrixWorld(true);
+    for (const k of [...LAB_ARD_DIGITAL, ...LAB_ARD_POWER]) T('ard:' + k, ardNet(k), this.ard.localToWorld(this.ard.userData.pin(k)), 'ard', 'أردوينو ' + ardLabel(k));
     for (let n = 1; n <= 40; n++) {
-      const p = piPinPos(n); const name = PI_HEADER[n - 1];
-      T('pi:' + n, 'pi:' + name, this.pi.localToWorld(new THREE.Vector3(p.x, PI.top + 3.3, p.z)), 'pi', `راسبيري: دبوس ${n} — ${name}`);
+      const name = PI_HEADER[n - 1];
+      T('pi:' + n, 'pi:' + name, this.pi.localToWorld(this.pi.userData.pin(n)), 'pi', `راسبيري: دبوس ${n} — ${name}`);
     }
     T('bat:+', 'bat:+', this.bat.localToWorld(new THREE.Vector3(BAT.plusX, BAT.H + 1.0, 0)), 'bat', 'البطارية (+)');
     T('bat:-', 'bat:-', this.bat.localToWorld(new THREE.Vector3(BAT.minusX, BAT.H + 1.0, 0)), 'bat', 'البطارية (−)');

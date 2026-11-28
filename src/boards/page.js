@@ -1,11 +1,8 @@
 // ومضة — صفحة «مختبر اللوحات»: العارض، طاولة العمل، الدرس، الاختبار والتركيب، المقارنة
 import { Vector3 } from 'three';
-import { EditorView, basicSetup } from 'codemirror';
-import { Compartment } from '@codemirror/state';
-import { keymap } from '@codemirror/view';
-import { cpp } from '@codemirror/lang-cpp';
-import { python } from '@codemirror/lang-python';
-import { oneDark } from '@codemirror/theme-one-dark';
+import { createEditor } from '../core/editor';
+import { sfx as playSfx, buzz } from '../core/audio';
+import { newProject } from '../core/project';
 import { BOARDS, BOARD, LESSON, COMPARE_COLS } from './defs.js';
 import { BoardViewer } from './viewer.js';
 import { Bench } from './bench.js';
@@ -61,6 +58,9 @@ const HTML = `
         <button class="c-btn" id="bCheck">🔍 افحص التوصيلات</button>
         <button class="c-btn mint" id="bRun">▶ تشغيل</button>
         <button class="c-btn" id="bClear" title="مسح الطاولة">🗑️</button>
+        <button class="c-btn" id="bSave" title="حفظ المشروع كملف">💾</button>
+        <button class="c-btn" id="bOpen" title="فتح ملف مشروع">📂</button>
+        <button class="c-btn" id="bShare" title="نسخ رابط مشاركة">🔗</button>
         <button class="c-btn" id="bFull" title="ملء الشاشة">⛶</button>
       </div>
       <div class="bench-pal hidden" id="bPal"></div>
@@ -111,7 +111,6 @@ export class BoardsPage {
     document.getElementById('app').appendChild(el);
     this.$ = (s) => el.querySelector(s);
     this.$$ = (s) => [...el.querySelectorAll(s)];
-    this.audio = this.makeAudio();
     this.viewer = new BoardViewer(this.$('#bpCanvas'), this.$('#bpLabels'), this.$('#bpViewer'));
     this.bench = new Bench(this.$('#benchCanvas'), this.$('#benchView'), {
       toast: (m, l) => app.toast(m, l), sfx: (k) => this.sfx(k), buzz: (b) => this.setBuzz(b),
@@ -353,6 +352,9 @@ export class BoardsPage {
     this.$('#bRun').onclick = () => (B.powered ? this.stopRun() : this.run());
     this.$('#bClear').onclick = () => { if (!confirm('تمسح كل الوحدات والأسلاك من الطاولة؟')) return; B.clearAll(); if (this.mode === 'mission') this.startMission(this.mi || 0); };
     this.$('#bFull').onclick = () => this.toggleFull();
+    this.$('#bSave').onclick = () => this.app.saveProject();
+    this.$('#bOpen').onclick = () => this.app.openProjectFile();
+    this.$('#bShare').onclick = () => this.app.shareProject();
     this.$$('#bTabs button').forEach((b) => (b.onclick = () => this.tab(b.dataset.t)));
     this.$('#serClear').onclick = () => { this.$('#serOut').textContent = ''; };
     this.$('#codeEx').onchange = (e) => { const k = e.target.value; if (!k) return; this.setCode(codeFor(this.def, k)); e.target.value = ''; this.app.toast('تم تحميل المثال — شوف التعليقات في الكود لمعرفة التوصيلات', 'info'); };
@@ -547,15 +549,21 @@ export class BoardsPage {
 
   // ———————————————————————————— الكود
   makeEditor() {
-    this.langC = new Compartment();
-    this.editor = new EditorView({
-      parent: this.$('#bEditor'),
-      extensions: [basicSetup, this.langC.of(cpp()), oneDark, keymap.of([{ key: 'Mod-Enter', run: () => { this.run(); return true; } }]), EditorView.updateListener.of((u) => { if (u.docChanged) this.saveSoon(); }), EditorView.theme({ '&': { height: '100%', fontSize: '13px' }, '.cm-scroller': { fontFamily: '"JetBrains Mono", monospace' } })],
-    });
-    this.editor.dom.setAttribute('dir', 'ltr');
+    this.ed = createEditor(this.$('#bEditor'), { lang: 'cpp', onRun: () => this.run(), onChange: () => this.saveSoon(), fill: true });
+    this.editor = this.ed.view;
   }
-  setLang(l) { this.editor.dispatch({ effects: this.langC.reconfigure(l === 'arduino' ? cpp() : python()) }); }
-  setCode(code) { this.editor.dispatch({ changes: { from: 0, to: this.editor.state.doc.length, insert: code || '' } }); }
+  setLang(l) { this.ed.setLang(l === 'arduino' ? 'cpp' : 'python'); }
+  setCode(code) { this.ed.set(code || ''); }
+  // —— المشروع (نموذج موحّد)
+  project() {
+    return newProject('bench', `${this.def.ar} — ${this.mode === 'mission' && this.mission ? this.mission.title : 'بناء حر'}`, { ...this.bench.serialize(), code: this.ed.get() });
+  }
+  loadProject(p) {
+    if (this.def?.id !== p.bench.board) this.setBoard(p.bench.board);
+    const apply = () => { this.setMode('free'); this.bench.load(p.bench); this.setCode(p.bench.code || ''); this.saveSoon(); this.scrollTo('bpBench'); };
+    // setBoard يبني الطاولة في الإطار التالي
+    requestAnimationFrame(() => requestAnimationFrame(apply));
+  }
   saveSoon() { if (this.mode !== 'free' || !this.def) return; clearTimeout(this._sv); this._sv = setTimeout(() => this.app.store.set('bench:' + this.def.id, { layout: this.bench.serialize(), code: this.editor.state.doc.toString() }), 700); }
 
   // ———————————————————————————— المساعد
@@ -573,15 +581,7 @@ export class BoardsPage {
     return L.join('\n\n');
   }
 
-  // ———————————————————————————— الصوت
-  makeAudio() { return { ctx: null }; }
-  ac() { const a = this.audio; if (!a.ctx) { try { a.ctx = new (window.AudioContext || window.webkitAudioContext)(); a.g = a.ctx.createGain(); a.g.gain.value = 0; a.g.connect(a.ctx.destination); a.o = a.ctx.createOscillator(); a.o.type = 'square'; a.o.connect(a.g); a.o.start(); } catch { return null; } } if (a.ctx.state === 'suspended') a.ctx.resume(); return a.ctx; }
-  setBuzz(b) { const a = this.audio; if (!a.ctx && !b) return; if (this.app.store.get('sound', true) === false) b = null; const c = this.ac(); if (!c) return; const key = b ? b.freq + ':' + b.level : ''; if (key === this._bk) return; this._bk = key; a.g.gain.setTargetAtTime(b ? 0.03 * Math.max(0.3, b.level) : 0, c.currentTime, 0.01); if (b) a.o.frequency.setTargetAtTime(b.freq, c.currentTime, 0.005); }
-  sfx(k) {
-    if (this.app.store.get('sound', true) === false) return;
-    const c = this.ac(); if (!c) return;
-    const tone = (fs, d = 0.1, type = 'sine', v = 0.1) => fs.forEach((f, i) => { const o = c.createOscillator(), g = c.createGain(); o.type = type; o.frequency.value = f; g.gain.setValueAtTime(v, c.currentTime + i * d); g.gain.exponentialRampToValueAtTime(0.001, c.currentTime + (i + 1) * d); o.connect(g).connect(c.destination); o.start(c.currentTime + i * d); o.stop(c.currentTime + (i + 1) * d + 0.02); });
-    const noise = (d, f, v) => { const b = c.createBuffer(1, c.sampleRate * d, c.sampleRate); const x = b.getChannelData(0); for (let i = 0; i < x.length; i++) x[i] = (Math.random() * 2 - 1) * (1 - i / x.length); const s = c.createBufferSource(); s.buffer = b; const fl = c.createBiquadFilter(); fl.type = 'bandpass'; fl.frequency.value = f; const g = c.createGain(); g.gain.value = v; s.connect(fl).connect(g).connect(c.destination); s.start(); };
-    ({ pop: () => tone([620], 0.06, 'square', 0.035), click: () => tone([900, 620], 0.04, 'square', 0.04), ding: () => tone([880, 1320], 0.14), win: () => tone([523, 659, 784, 1047], 0.16, 'triangle', 0.12), err: () => tone([220, 180], 0.09, 'sawtooth', 0.05), sizzle: () => noise(0.6, 5200, 0.12) })[k]?.();
-  }
+  // ———————————————————————————— الصوت (النظام المشترك)
+  setBuzz(b) { buzz(b); }
+  sfx(k) { playSfx(k); }
 }

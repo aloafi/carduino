@@ -1,11 +1,11 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
-import { EditorView, basicSetup } from 'codemirror';
-import { keymap } from '@codemirror/view';
-import { cpp } from '@codemirror/lang-cpp';
-import { python } from '@codemirror/lang-python';
-import { oneDark } from '@codemirror/theme-one-dark';
+import { store } from './core/store';
+import { sfx, buzz as setBuzz, soundOn, setSound, unlockAudio } from './core/audio';
+import { createEditor } from './core/editor';
+import { route, startRouter, setHash } from './core/router';
+import { newProject, parseProject, shareUrl, decodeShare, downloadProject, pickProjectFile, ProjectError } from './core/project';
 import { Lab, EXAMPLES, ARD_POS, PI_POS, BAT_POS, DMM_POS, TRAY_POS } from './lab.js';
 import { Guide } from './guide.js';
 import { ArduinoRuntime, ARDUINO_EXAMPLES } from './arduino.js';
@@ -21,10 +21,6 @@ import './style.css';
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const store = {
-  get(k, d) { try { const v = localStorage.getItem('wamda:' + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
-  set(k, v) { try { localStorage.setItem('wamda:' + k, JSON.stringify(v)); } catch {} },
-};
 
 // ———————————————————————————— المشهد
 const canvas = $('#c');
@@ -88,49 +84,12 @@ const solder = new SolderBench(app);
 app.solder = solder;
 
 // ———————————————————————————— الصوت
-const audio = { ctx: null, on: store.get('sound', true) };
-function ensureAudio() {
-  if (!audio.on) return null;
-  if (!audio.ctx) {
-    try {
-      const ctx = new (window.AudioContext || window.webkitAudioContext)();
-      const gain = ctx.createGain(); gain.gain.value = 0; gain.connect(ctx.destination);
-      const osc = ctx.createOscillator(); osc.type = 'square'; osc.frequency.value = 2400; osc.connect(gain); osc.start();
-      Object.assign(audio, { ctx, gain, osc });
-    } catch { return null; }
-  }
-  if (audio.ctx.state === 'suspended') audio.ctx.resume();
-  return audio.ctx;
-}
-function setBuzz(b) {
-  if (!audio.ctx) { if (b) ensureAudio(); if (!audio.ctx) return; }
-  const t = audio.ctx.currentTime;
-  audio.gain.gain.setTargetAtTime(b && audio.on ? 0.035 * Math.max(0.3, b.level) : 0, t, 0.01);
-  if (b) audio.osc.frequency.setTargetAtTime(b.freq, t, 0.005);
-}
-function noise(dur = 0.4, freq = 3000, vol = 0.12) {
-  const ctx = ensureAudio(); if (!ctx) return;
-  const buf = ctx.createBuffer(1, ctx.sampleRate * dur, ctx.sampleRate); const d = buf.getChannelData(0);
-  for (let i = 0; i < d.length; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / d.length);
-  const src = ctx.createBufferSource(); src.buffer = buf;
-  const f = ctx.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = freq;
-  const g = ctx.createGain(); g.gain.value = vol;
-  src.connect(f).connect(g).connect(ctx.destination); src.start();
-}
-function tone(freqs, dur = 0.12, type = 'sine', vol = 0.12) {
-  const ctx = ensureAudio(); if (!ctx) return;
-  freqs.forEach((f, i) => {
-    const o = ctx.createOscillator(), g = ctx.createGain(); o.type = type; o.frequency.value = f;
-    const t0 = ctx.currentTime + i * dur * 0.8;
-    g.gain.setValueAtTime(0, t0); g.gain.linearRampToValueAtTime(vol, t0 + 0.01); g.gain.exponentialRampToValueAtTime(0.001, t0 + dur);
-    o.connect(g).connect(ctx.destination); o.start(t0); o.stop(t0 + dur + 0.05);
-  });
-}
-app.sfx = (k) => { if (k === 'ding') tone([880, 1320], 0.16); else if (k === 'win') tone([523, 659, 784, 1047], 0.18, 'triangle', 0.14); else if (k === 'pop') tone([600], 0.06, 'square', 0.04); };
+const ensureAudio = unlockAudio;
+app.sfx = sfx;
 lab.on('added', () => app.sfx('pop'));
 lab.on('buzz', setBuzz);
-lab.on('burn', () => noise(0.5, 900, 0.25));
-solder.on('sound', (s) => ({ sizzle: () => noise(0.5, 5000, 0.12), pump: () => noise(0.15, 600, 0.3), snip: () => { noise(0.06, 7000, 0.25); tone([2200], 0.04, 'square', 0.03); }, click: () => tone([900, 600], 0.05, 'square', 0.05), flip: () => noise(0.35, 400, 0.12), zap: () => noise(0.8, 300, 0.35) })[s]?.());
+lab.on('burn', () => sfx('burn'));
+solder.on('sound', (k) => sfx(k));
 
 // ———————————————————————————— التنبيهات
 function toast(msg, level = 'info', meta) {
@@ -384,17 +343,14 @@ $('#btnUndo').onclick = () => lab.undo();
 $('#btnRedo').onclick = () => lab.redo();
 $('#btnClear').onclick = () => { if (lab.components.length && confirm('مسح كل القطع من الطاولة؟')) { app.arduinoRT.stop(); app.piRT.stop(); lab.clear(); } };
 $('#btnFlow').onclick = (e) => { lab.showFlow = !lab.showFlow; e.currentTarget.classList.toggle('on', lab.showFlow); };
-$('#btnSound').onclick = (e) => { audio.on = !audio.on; store.set('sound', audio.on); e.currentTarget.classList.toggle('on', audio.on); e.currentTarget.textContent = audio.on ? '🔊' : '🔇'; if (!audio.on) setBuzz(null); };
-if (!audio.on) { $('#btnSound').classList.remove('on'); $('#btnSound').textContent = '🔇'; }
+$('#btnSound').onclick = (e) => { setSound(!soundOn()); e.currentTarget.classList.toggle('on', soundOn()); e.currentTarget.textContent = soundOn() ? '🔊' : '🔇'; };
+if (!soundOn()) { $('#btnSound').classList.remove('on'); $('#btnSound').textContent = '🔇'; }
 
 // ———————————————————————————— محرر الكود
 const editors = {};
-const runKeys = keymap.of([{ key: 'Mod-Enter', run: () => { runActive(); return true; } }]);
-function mkEditor(el, lang, doc) {
-  return new EditorView({ doc, extensions: [basicSetup, lang, oneDark, runKeys, EditorView.updateListener.of((u) => { if (u.docChanged) saveSoon(); })], parent: el });
-}
-editors.ard = mkEditor($('#edArd'), cpp(), store.get('ardCode', ARDUINO_EXAMPLES.blink.code));
-editors.pi = mkEditor($('#edPi'), python(), store.get('piCode', PI_EXAMPLES.blink.code));
+const mkEditor = (el, lang, doc) => createEditor(el, { lang, doc, onRun: () => runActive(), onChange: () => saveSoon() }).view;
+editors.ard = mkEditor($('#edArd'), 'cpp', store.get('ardCode', ARDUINO_EXAMPLES.blink.code));
+editors.pi = mkEditor($('#edPi'), 'python', store.get('piCode', PI_EXAMPLES.blink.code));
 app.getCode = (k) => editors[k].state.doc.toString();
 function setCode(k, code) { editors[k].dispatch({ changes: { from: 0, to: editors[k].state.doc.length, insert: code } }); }
 let ctab = 'ard';
@@ -671,13 +627,41 @@ async function openBoards(id, section) {
 }
 app.openBoards = openBoards;
 $$('[data-open-boards]').forEach((b) => (b.onclick = () => openBoards(null)));
-function routeHash() {
-  const h = location.hash.slice(1);
-  if (BOARD_IDS.includes(h)) { if (!app.boardsOpen || app.boardsPage?.def?.id !== h) openBoards(h); return true; }
-  if (['boards', 'bpBench', 'bpLesson', 'bpQuiz', 'bpCompare'].includes(h)) { openBoards(null, h === 'boards' ? null : h); return true; }
-  return false;
+route(new RegExp(`^(${BOARD_IDS.join('|')})$`), (m) => { if (!app.boardsOpen || app.boardsPage?.def?.id !== m[1]) openBoards(m[1]); });
+route(/^(boards|bpBench|bpLesson|bpQuiz|bpCompare)$/, (m) => { openBoards(null, m[1] === 'boards' ? null : m[1]); });
+route(/^p=([\w-]+)$/, (m) => { decodeShare(m[1]).then((p) => openProject(p, true)).catch((e) => toast(e.message || 'تعذر فتح الرابط', 'warn')); });
+
+// ———————————————————————————— حفظ وفتح ومشاركة المشاريع
+const stamp = () => new Date().toLocaleDateString('ar-SA-u-nu-latn', { day: 'numeric', month: 'short' });
+function labProject() {
+  const d = JSON.parse(lab.snapshot());
+  return newProject('lab', `مشروع مختبر — ${stamp()}`, { ...d, code: { arduino: editors.ard.state.doc.toString(), python: editors.pi.state.doc.toString() } });
 }
-window.addEventListener('hashchange', routeHash);
+app.currentProject = () => (app.boardsOpen && app.boardsPage ? app.boardsPage.project() : labProject());
+async function openProject(p, fromLink) {
+  if (p.kind === 'bench') { await openBoards(p.bench.board, 'bpBench'); app.boardsPage.loadProject(p); }
+  else {
+    if (app.boardsOpen) app.boardsPage.close();
+    app.hideHome(); setMode('lab');
+    lab.load({ components: p.lab.components, battery: p.lab.battery || { v: 9 }, light: p.lab.light ?? 0.6 });
+    if (p.lab.code?.arduino) setCode('ard', p.lab.code.arduino);
+    if (p.lab.code?.python) setCode('pi', p.lab.code.python);
+  }
+  toast(`📂 فُتح «${p.name}»${fromLink ? ' من الرابط' : ''}`, 'good');
+  if (fromLink) setHash(p.kind === 'bench' ? p.bench.board : '');
+}
+app.shareLink = () => shareUrl(app.currentProject());
+app.openProject = (p) => openProject(parseProject(p));
+app.saveProject = () => { downloadProject(app.currentProject()); toast('💾 نزل ملف المشروع — تقدر تفتحه لاحقاً من «فتح»', 'good'); };
+app.openProjectFile = () => pickProjectFile().then((p) => openProject(p)).catch((e) => { if (e instanceof ProjectError) toast(e.message, 'warn'); });
+app.shareProject = async () => {
+  const url = await shareUrl(app.currentProject());
+  try { await navigator.clipboard.writeText(url); toast(url.length > 7000 ? '🔗 نُسخ الرابط — طويل لأن المشروع كبير، الأفضل تشاركين الملف' : '🔗 نُسخ رابط المشاركة — أي أحد يفتحه يشوف مشروعك ويقدر يعدّل نسخته', 'good'); }
+  catch { prompt('انسخي الرابط:', url); }
+};
+$('#btnSaveP')?.addEventListener('click', app.saveProject);
+$('#btnOpenP')?.addEventListener('click', app.openProjectFile);
+$('#btnShareP')?.addEventListener('click', app.shareProject);
 
 // ———————————————————————————— الحاسبات
 $('#calcC').innerHTML = colorOptions('red');
@@ -830,7 +814,7 @@ lab.history = [];
 onResize();
 loop();
 requestAnimationFrame(() => { $('#loading').style.opacity = 0; setTimeout(() => $('#loading').remove(), 450); });
-if (!routeHash()) app.showHome();
+if (!startRouter()) app.showHome();
 if (innerWidth < 600) {
   camera.position.set(0, 130, 46); controls.target.set(0, 0, 10);
   Object.assign(VIEWS, { overview: { p: [0, 130, 46], t: [0, 0, 10] }, breadboard: { p: [0, 74, 30], t: [0, 0, 3] }, tray: { p: [0, 80, 50], t: [0, 0, 22] }, battery: { p: [-22, 80, 44], t: [-18, 0, 14] }, dmm: { p: [36, 88, 48], t: [34, 0, 22] }, arduino: { p: [ARD_POS.x + 6, 80, 26], t: [ARD_POS.x + 6, 0, 0] }, pi: { p: [PI_POS.x - 6, 80, 26], t: [PI_POS.x - 6, 0, -2] } });
