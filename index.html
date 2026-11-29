@@ -81,10 +81,10 @@
         <p id="coachSay"></p>
         <div id="coachDo"></div>
         <div class="coach-btns">
-          <button id="gShow" class="c-btn sky">👀 وريني</button>
-          <button id="gHint" class="c-btn yellow">💡 تلميح</button>
-          <button id="gDo" class="c-btn primary hidden">سوّها عني</button>
-          <button id="gAsk" class="c-btn pink">✨ اسأل ومضة</button>
+          <button id="gShow" class="c-btn" data-ic="eye"> وريني</button>
+          <button id="gHint" class="c-btn" data-ic="info"> تلميح</button>
+          <button id="gDo" class="c-btn primary hidden" data-ic="wand"> سوّها عني</button>
+          <button id="gAsk" class="c-btn" data-ic="sparkles"> اسأل</button>
         </div>
       </div>
     </div>
@@ -122,13 +122,14 @@
         <div class="sh-proj" id="shProjName"></div>
         <div class="sh-steps" id="shSteps"></div>
         <section id="shInsert" class="sh-sec">
-          <p class="sh-help">اختر قطعة من الكيس، ثم انقر <b>وسادتها</b> على اللوحة حسب الطباعة البيضاء. للقطع القطبية: الوسادة اللي تنقرها أول = الطرف 1 (المربعة/علامة +).</p>
+          <p class="sh-help">اختر قطعة ← انقر <b>وسادتها</b>. القطبية: النقرة الأولى = الطرف المربّع (+).</p>
           <div id="shBag" class="bag"></div>
           <button id="shToSolder" class="c-btn mint wide">🔄 اقلب اللوحة وابدأ اللحام</button>
         </section>
         <section id="shStation" class="sh-sec">
           <div class="st-lcd"><div><small>الرأس</small><b id="stT">25°</b></div><div><small>المضبوط</small><b id="stSet">340°</b></div><div><small>السخان</small><b id="stW">0W</b></div></div>
           <div class="st-ctl"><button id="stDown" class="c-btn sm">▼</button><input id="shTemp" type="range" min="200" max="480" step="5" value="340" aria-label="حرارة الكاوية" /><button id="stUp" class="c-btn sm">▲</button><button id="stOn" class="c-btn sm mint" title="تشغيل/إطفاء المحطة">⏻</button></div>
+          <details class="sh-more"><summary data-ic="wrench"> القصدير والرأس</summary>
           <div class="sh-ideal" id="shIdeal"></div>
           <div class="st-grid">
             <label>السبيكة<select id="shType"></select></label>
@@ -136,13 +137,14 @@
             <label>قطر السلك<select id="shWire"></select></label>
             <label class="chk"><input type="checkbox" id="shSleep" checked /> سكون في الحامل (200°)</label>
           </div>
+          </details>
           <div class="sh-bars">
             <div><small>أكسدة الرأس</small><div class="bar"><i id="shOx"></i></div></div>
             <div><small>قصدرة الرأس</small><div class="bar tin"><i id="shTin"></i></div></div>
             <div><small>رطوبة الإسفنجة</small><div class="bar water"><i id="shWet"></i></div></div>
           </div>
           <div class="sh-btns5">
-            <button id="shClean" class="c-btn sky" title="مسح الرأس بالإسفنجة المبللة">🧽 إسفنجة</button>
+            <button id="shSponge" class="c-btn sky" title="مسح الرأس بالإسفنجة المبللة">🧽 إسفنجة</button>
             <button id="shWetBtn" class="c-btn" title="بلّل الإسفنجة">💧 بلّل</button>
             <button id="shBrass" class="c-btn yellow" title="صوف نحاسي — بدون صدمة حرارية">🟨 صوف</button>
             <button id="shTinner" class="c-btn" title="منشّط الرأس للأكسدة الشديدة">🧪 منشّط</button>
@@ -157,12 +159,12 @@
           <p class="sh-tip" id="shTipText"></p>
         </section>
         <section id="shTrim" class="sh-sec">
-          <p class="sh-help">بالقطّاعة المستوية، قص كل رجل طويلة <b>بعد</b> ما يتجمد لحامها. حد البروز للفئة 2 في IPC = 2.5mm بالكثير.</p>
+          <p class="sh-help">قص كل رجل <b>بعد</b> ما يتجمّد لحامها — البروز ≤ 2.5mm.</p>
           <div class="bar big"><i id="shTrimBar"></i></div><p class="sh-help" id="shTrimTxt"></p>
           <button id="shToClean" class="c-btn mint wide">🧴 التالي: التنظيف بالكحول</button>
         </section>
         <section id="shClean" class="sh-sec">
-          <p class="sh-help">فلكس الصنوبر (RMA) يترك بقايا صفراء لزجة تمتص الرطوبة. افرك اللوحة بالفرشاة والكحول IPA 99% (اضغط واسحب على النقاط) لين تختفي.</p>
+          <p class="sh-help">افرك بالفرشاة والكحول IPA لين تختفي بقايا الفلكس الصفراء.</p>
           <div class="bar big res"><i id="shResBar"></i></div><p class="sh-help" id="shResTxt"></p>
           <button id="shToTest" class="c-btn mint wide">⚡ التالي: الاختبار</button>
         </section>
@@ -173,7 +175,7 @@
         </section>
         <div class="sh-foot"><button id="shIPC" class="c-btn yellow">📋 تقرير الفحص IPC</button><button id="shAsk" class="c-btn pink">✨ قيّم شغلي</button><button id="shNew" class="c-btn" title="لوحة جديدة">🔄</button></div>
       </div>
-      <div class="panel sh-joints"><h4>النقاط <span id="shAvg"></span></h4><ul id="shList"></ul></div>
+      <div class="panel sh-joints"><h4><span>النقاط <span id="shAvg"></span></span><i data-ic="down"></i></h4><ul id="shList"></ul></div>
     </div>
     <div id="shLive" class="solder-only hidden"></div>
     <div id="shInspect" class="panel hidden"></div>
@@ -193,9 +195,9 @@
       </div>
       <div class="code-actions">
         <select id="codeExamples"></select>
-        <button id="btnRun" class="c-btn mint">▶ تشغيل</button>
-        <button id="btnStop" class="c-btn red">■ إيقاف</button>
-        <button id="btnExplain" class="c-btn pink" title="اشرح الكود">✨ اشرح</button>
+        <button id="btnRun" class="c-btn primary" data-ic="play"> تشغيل</button>
+        <button id="btnStop" class="c-btn" data-ic="stop"> إيقاف</button>
+        <button id="btnExplain" class="c-btn" title="اشرح الكود" data-ic="sparkles"> اشرح</button>
         <button id="codeMin" class="c-btn" title="تصغير">▾</button>
       </div>
     </div>

@@ -69,6 +69,7 @@ export function initBuilder(app) {
       <div class="bp-hero"><span class="bp-emoji">${esc(p.emoji || '✨')}</span><div><h3>${esc(p.title)}</h3><p>${esc(p.summary)}</p></div></div>
       <div class="bp-map"><div class="bp-ard">${icon('cpu')}<b>Arduino</b></div><div class="bp-rows">${rows || '<small>بدون قطع</small>'}</div></div>
       <div class="bp-stats"><span>${icon('layers')}<b>${parts}</b>قطعة</span><span>${icon('cable')}<b>${wires}</b>سلك</span><span>${icon('code')}<b>${lines}</b>سطر كود</span></div>
+      ${p.note ? `<div class="bp-note">${icon('info')}<span>${esc(p.note)}</span></div>` : ''}
       ${warn.length ? `<div class="bp-warn">${warn.map((w) => `<span>${esc(w)}</span>`).join('')}</div>` : ''}
       <details class="bp-code"><summary>${icon('code')} الكود</summary><pre dir="ltr">${esc(p.code)}</pre></details>
       <div class="bp-go">

@@ -912,3 +912,23 @@ input[type=range] { accent-color: var(--ink); }
 .seg button.on { background: var(--ink); color: #fff; }
 .tgl.on { background: var(--ink); color: #fff; border-color: var(--ink); }
 .qz-q b { color: var(--ink); }
+
+/* ورشة اللحام — أقل نص */
+.sh-more { border: 1px solid var(--line); border-radius: 12px; padding: 0 10px; margin: 8px 0; }
+.sh-more summary { cursor: pointer; list-style: none; display: flex; align-items: center; gap: 6px; padding: 8px 0; color: var(--ink2); font-size: 13px; font-weight: 600; }
+.sh-more summary::-webkit-details-marker { display: none; }
+.sh-more[open] summary { color: var(--ink); }
+.sh-more .sh-ideal { font-size: 12px; }
+.sh-steps button { display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 6px 2px; }
+.sh-steps button svg.ic { width: 17px; height: 17px; }
+.sh-joints h4 { cursor: pointer; display: flex; align-items: center; justify-content: space-between; margin: 0; user-select: none; }
+.sh-joints h4 svg.ic { width: 16px; height: 16px; color: var(--ink2); transition: transform .2s; }
+.sh-joints.open h4 svg.ic { transform: rotate(180deg); }
+.sh-joints:not(.open) ul { display: none; }
+.sh-joints:not(.open) { min-height: 0; flex: none; }
+.coach-btns .c-btn, .code-actions .c-btn { display: inline-flex; align-items: center; gap: 6px; }
+.coach-btns .c-btn svg.ic, .code-actions .c-btn svg.ic { width: 16px; height: 16px; }
+.belt-tools button svg.ic { width: 20px; height: 20px; }
+.console-head .c-btn { background: rgba(255,255,255,.08); color: #e4e4e7; border-color: rgba(255,255,255,.14); box-shadow: none; }
+.bp-note { display: flex; gap: 8px; align-items: flex-start; font-size: 13px; color: var(--ink2); background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 7px 10px; line-height: 1.7; }
+.bp-note svg.ic { width: 16px; height: 16px; margin-top: 3px; color: var(--blue); }

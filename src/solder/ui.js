@@ -1,5 +1,8 @@
 // ومضة — واجهة ورشة اللحام: المحطة، حزام الأدوات، القراءات الحية، بطاقة الفحص، وتقرير IPC
 import { PHASES, TOOLS, ALLOYS, TIPS } from '../solder.js';
+import { icon } from '../core/icons';
+const TOOL_IC = { hand: 'hand', iron: 'flame', flux: 'flux', wick: 'wick', pump: 'pump', cutter: 'cutter', brush: 'brush', inspect: 'inspect' };
+const PHASE_IC = { insert: 'chip', solder: 'flame', trim: 'cutter', clean: 'brush', test: 'zap' };
 import { WIRE_DIAMETERS } from './physics';
 import { PROJECTS } from '../projects.js';
 
@@ -24,7 +27,7 @@ export function mountSolderUI({ solder, $, $$, esc, toast, askAI, ensureAudio, s
   hold($('#stUp'), () => setT(S.setTemp + 5)); hold($('#stDown'), () => setT(S.setTemp - 5));
   $('#stOn').onclick = () => { S.powered = !S.powered; S.emit('sound', 'click'); S.emit('update'); };
   $('#shSleep').onchange = (e) => { S.sim.iron.sleepEnabled = e.target.checked; };
-  $('#shClean').onclick = () => S.wipeSponge();
+  $('#shSponge').onclick = () => S.wipeSponge();
   $('#shWetBtn').onclick = () => S.wetSponge();
   $('#shBrass').onclick = () => S.brassWool();
   $('#shTinner').onclick = () => S.tipTinner();
@@ -42,10 +45,11 @@ export function mountSolderUI({ solder, $, $$, esc, toast, askAI, ensureAudio, s
   $('#shBat').onclick = () => S.connectBattery(!S.batteryOn);
   $('#shPower').onclick = () => S.setPower(!S.powerOn);
   // ——— حزام الأدوات
-  $('#shTools').innerHTML = TOOLS.map((t) => `<button data-tool="${t.id}" title="${t.name} (${t.key})"><i>${t.icon}</i><span>${t.name}</span><kbd>${t.key}</kbd></button>`).join('');
+  $('#shTools').innerHTML = TOOLS.map((t) => `<button data-tool="${t.id}" title="${t.name} (${t.key})"><i>${icon(TOOL_IC[t.id]) || t.icon}</i><span>${t.name}</span><kbd>${t.key}</kbd></button>`).join('');
   $$('#shTools [data-tool]').forEach((b) => (b.onclick = () => S.setTool(b.dataset.tool)));
   $$('#shBelt [data-sv]').forEach((b) => (b.onclick = () => S.flyTo(b.dataset.sv)));
   $('#shCutWick').onclick = () => S.cutWick();
+  document.querySelector('.sh-joints h4')?.addEventListener('click', () => document.querySelector('.sh-joints').classList.toggle('open'));
   const feedBtn = $('#feedBtn');
   function setFeed(v) { S.feeding = v && S.tool === 'iron'; feedBtn.classList.toggle('down', S.feeding); if (v) ensureAudio(); }
   feedBtn.addEventListener('pointerdown', (e) => { e.preventDefault(); feedBtn.setPointerCapture?.(e.pointerId); setFeed(true); });
@@ -99,7 +103,7 @@ export function mountSolderUI({ solder, $, $$, esc, toast, askAI, ensureAudio, s
     const ph = S.phase, P = S.project, iron = S.sim.iron, A = S.alloy;
     $('#shProjName').textContent = `${P.emoji} ${P.title}`;
     const idx = PHASES.findIndex((x) => x.id === ph);
-    $('#shSteps').innerHTML = PHASES.map((q, i) => `<button data-ph="${q.id}" class="${q.id === ph ? 'cur' : i < idx ? 'done' : ''}" ${P.practice && (q.id === 'insert' || q.id === 'test') ? 'disabled' : ''}>${q.icon} ${q.name}</button>`).join('');
+    $('#shSteps').innerHTML = PHASES.map((q, i) => `<button data-ph="${q.id}" class="${q.id === ph ? 'cur' : i < idx ? 'done' : ''}" ${P.practice && (q.id === 'insert' || q.id === 'test') ? 'disabled' : ''}>${icon(PHASE_IC[q.id]) || q.icon}<span>${q.name}</span></button>`).join('');
     $$('#shSteps [data-ph]').forEach((b) => (b.onclick = () => S.setPhase(b.dataset.ph)));
     $('#shInsert').classList.toggle('hidden', ph !== 'insert');
     $('#shStation').classList.toggle('hidden', ph === 'insert' || ph === 'test');
