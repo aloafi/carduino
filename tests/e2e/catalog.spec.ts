@@ -20,6 +20,11 @@ test('كتالوج القطع: معاينات ثلاثية الأبعاد حقي
   await expect(page.locator('.ct-card')).toHaveCount(2);
   await page.click('.ct-card[data-id="led"]');
   expect(await page.evaluate(() => (window as any).__app.lab.tool)).toBe('led');
+  await page.click('#ctCats [data-cat="recent"]');
+  await expect(page.locator('.ct-card[data-id="led"]')).toBeVisible();
+  await page.click('.ct-card[data-id="led"] .ct-fav');
+  await page.click('#ctCats [data-cat="fav"]');
+  await expect(page.locator('.ct-card')).toHaveCount(1);
   await page.click('#ctCats [data-cat=""]');
   await page.click('.ct-card[data-id="servo"]');
   expect(await page.evaluate(() => (window as any).__app.lab.components.some((c: any) => c.type === 'servo'))).toBe(true);

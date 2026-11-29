@@ -46,6 +46,7 @@ const SPEC = {
   button: { lead: 0.7, hole: 1.1, pad: 2.0, C: 0.085, comp: { limit: 260, fail: 5 }, prot: 2.0 },
   terminal: { lead: 1.1, hole: 1.3, pad: 2.6, C: 0.2, comp: { limit: 300, fail: 8 }, prot: 2.0 },
   ldr: { lead: 0.5, hole: 0.8, pad: 1.6, C: 0.06, comp: { limit: 260, fail: 5 }, prot: 10 },
+  pot: { lead: 0.5, hole: 0.9, pad: 1.6, C: 0.06, comp: { limit: 260, fail: 5 }, prot: 1.8 }, // Bourns 3296W
 };
 const LONG_LEADS = new Set(['resistor', 'led', 'cap', 'cdisc', 'transistor', 'ldr']);
 
@@ -279,7 +280,8 @@ export class SolderBench {
       case 'button': c.strokeRect(X(minx - 0.2), Z(minz - 0.2), (maxx - minx + 0.4) * U, (maxz - minz + 0.4) * U); c.beginPath(); c.arc(X(cx), Z(cz), 0.65 * U, 0, Math.PI * 2); c.stroke(); label(p.ref, cx, minz - 0.85); break;
       case 'terminal': c.strokeRect(X(minx - 0.8), Z(cz - 1.5), (maxx - minx + 1.6) * U, 3 * U); label('+', minx, cz + 2.1, 0.6); label('−', maxx, cz + 2.1, 0.6); label('9V', cx, cz - 2.1, 0.55); break;
       case 'ldr': c.beginPath(); c.arc(X(cx), Z(cz), 1.1 * U, 0, Math.PI * 2); c.stroke(); label(p.ref, cx, cz - 1.75); break;
-      case 'header': c.strokeRect(X(minx - 0.5), Z(cz - 0.5), (maxx - minx + 1) * U, U); label(p.ref, cx, cz + 1.0, 0.42); break;
+      case 'header': c.strokeRect(X(minx - 0.5), Z(cz - 0.5), (maxx - minx + 1) * U, U); if (p.padNames) p.pads.forEach((q, i) => label(p.padNames[i] || '', q[0], cz - 1.0, 0.36)); label(p.ref, cx, cz + 1.0, 0.42); break;
+      case 'pot': c.strokeRect(X(minx - 0.9), Z(cz - 1.0), (maxx - minx + 1.8) * U, 2 * U); label(p.ref, cx, cz - 1.6); label(p.value || '', cx, cz + 1.6, 0.36); break;
     }
   }
 

@@ -18,6 +18,7 @@ import { PiRuntime, PI_EXAMPLES } from './pi.js';
 import { SolderBench } from './solder.js';
 import { mountSolderUI } from './solder/ui.js';
 import { PROJECTS } from './projects.js';
+import { labToSolderProject } from './solder/fromLab.js';
 import { loadKicad } from './kicad.js';
 import { LESSONS, ledResistor } from './lessons.js';
 import { LED_COLORS, formatI, formatOhms, COMP_NAMES } from './sim.js';
@@ -150,6 +151,17 @@ lab.on('tool', (t) => {
 });
 $$('#palette button[data-tool]').forEach((b) => (b.onclick = () => { ensureAudio(); setTool(b.dataset.tool); }));
 /** يضيف وحدة؛ داخل درس «ابنِ فكرتي» يأخذ الرقم المتوقع في الخطة عشان تطابق الأشباح */
+/** يحوّل دائرة المختبر الفعلية إلى لوحة لحام (نفس القطع ونفس التوصيلات) */
+app.solderMyProject = () => {
+  const r = labToSolderProject(lab);
+  if (r.error) return toast(r.error, 'warn');
+  const i = PROJECTS.findIndex((p) => p.id === 'from-lab'); if (i >= 0) PROJECTS.splice(i, 1);
+  PROJECTS.push(r.project);
+  app.hideHome(); $('#code').classList.add('hidden'); setTimeout(onResize, 30); setMode('solder'); solder.loadProject('from-lab');
+  toast(`لوحتك جاهزة: ${r.project.parts.length} قطعة · ${r.report.nets} توصيلة${r.report.headers ? ` · ${r.report.headers} هيدر للأردوينو والوحدات` : ''} — ركّب القطع ثم الحمها`, 'good');
+  return r;
+};
+$('#btnToSolder').onclick = () => app.solderMyProject();
 app.addModuleFor = (type) => {
   ensureAudio(); setTool('select');
   const s = guide.step; const want = s?.addModule === type && s.comp && !lab.components.some((x) => x.id === s.comp) ? s.comp : null;
