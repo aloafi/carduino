@@ -1,5 +1,13 @@
 // ومضة — المختبر: الطاولة، المكونات، التوصيل، والمحاكاة الحية
 import * as THREE from 'three';
+const _FLOW_M = new THREE.Matrix4();
+/** تحرير موارد قطعة محذوفة: الهندسة + الأنسجة المرسومة خصيصاً لها (ألوان المقاومة، النصوص…) */
+function disposeObj(o) {
+  o.traverse((x) => {
+    x.geometry?.dispose?.();
+    for (const m of [].concat(x.material || [])) for (const k of ['map', 'emissiveMap', 'alphaMap']) if (m[k]?.isCanvasTexture && !m[k].userData?.shared) m[k].dispose();
+  });
+}
 import {
   makeBench, makeBreadboard, makeBattery, makeResistor, makeLED, makeButton, makeBuzzer,
   makePot, makeLDR, makeWire, BB, BAT, WIRE_COLORS, glowTexture,
@@ -384,7 +392,7 @@ export class Lab {
   repair(id) { const c = this.components.find((x) => x.id === id); if (c) { this.pushHistory(); c.burned = false; this.rebuild(c); this.dirty = true; this.emit('change'); } }
   disposeObj(id) {
     const o = this.objects.get(id);
-    if (o) { this.root.remove(o); o.traverse((x) => { x.geometry?.dispose?.(); }); this.objects.delete(id); }
+    if (o) { this.root.remove(o); disposeObj(o); this.objects.delete(id); }
     const f = this.flow.get(id); if (f) { this.root.remove(f.mesh); f.mesh.geometry.dispose(); this.flow.delete(id); }
   }
   rebuild(c) {
@@ -650,6 +658,15 @@ export class Lab {
     this.emit('buzz', buzz ? { freq, level: Math.min(1, r.comp[buzz.id].i / 0.02) } : null);
     if (this.meter.red) { const mr = this.meterReading(); this.dmm.userData.setReading(mr?.v ?? 0); this.emit('meter', mr); }
   }
+  /** هل في شي يتحرك ويحتاج رسم إطار جديد؟ (الرسم عند الحاجة فقط) */
+  isAnimating() {
+    if (this.dirty || this.demos.length || this.smoke.length || this.ghosts.children.length) return true;
+    if (this.showFlow) for (const f of this.flow.values()) if (f.speed) return true;
+    for (const c of this.components) {
+      if (c.type === 'buzzer' && this.result?.comp[c.id]?.active) return true;
+    }
+    return this.ard.userData.ledTX.emissiveIntensity > 0;
+  }
   frame(dt, t) {
     if (this.dirty) this.runSim();
     ghostPulse(t);
@@ -663,7 +680,7 @@ export class Lab {
     for (const [id, f] of this.flow) {
       if (!this.showFlow || !f.speed) { f.mesh.count = 0; continue; }
       f.phase = (f.phase + f.speed * dt + 1) % 1;
-      const m = new THREE.Matrix4(); const N = 8;
+      const m = _FLOW_M; const N = 8;
       for (let i = 0; i < N; i++) { m.makeTranslation(f.curve.getPointAt((f.phase + i / N) % 1)); f.mesh.setMatrixAt(i, m); }
       f.mesh.count = N; f.mesh.instanceMatrix.needsUpdate = true;
     }
@@ -693,7 +710,7 @@ export class Lab {
   }
   traySpec() { return this.inventory ? this.inventory.filter((x) => x.type !== 'wire').slice(0, TRAY.slots) : FREE_TRAY.map((x, i) => ({ ...x, key: 'f' + i, left: Infinity })); }
   renderTray() {
-    for (const o of [...this.trayItems.children]) { this.trayItems.remove(o); o.traverse((x) => x.geometry?.dispose?.()); }
+    for (const o of [...this.trayItems.children]) { this.trayItems.remove(o); disposeObj(o); }
     const spec = this.traySpec();
     const ud = this.tray.userData;
     spec.forEach((it, i) => {
@@ -755,7 +772,7 @@ export class Lab {
     this.setTool('wire', it ? it.key : undefined);
     if (it) { this.toolKey = it.key; this.toolProps = { ...(it.props || {}) }; }
   }
-  clearGhosts() { for (const o of [...this.ghosts.children]) { this.ghosts.remove(o); o.traverse((x) => x.geometry?.dispose?.()); } }
+  clearGhosts() { for (const o of [...this.ghosts.children]) { this.ghosts.remove(o); disposeObj(o); } }
   buildComp(spec, terms) {
     const P = terms.map((t) => this.terminals.get(t).pos.clone());
     const pr = spec.props || {};

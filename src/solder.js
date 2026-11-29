@@ -3,6 +3,7 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { glowTexture, makeBattery, canvasTex, M } from './models.js';
+import { SolderPointer } from './solder/pointer.js';
 import { kicad, atPin1 } from './kicad.js';
 import { PROJECTS, reverseMap } from './projects.js';
 import { LED_COLORS } from './sim.js';
@@ -673,6 +674,9 @@ export class SolderBench {
   // ——————————————————————————— الحلقة
   ironTipWorld() { return this.iron.localToWorld(new THREE.Vector3(0, 0, 0)); }
   update(dt) {
+    this._t = (this._t || 0) + dt;
+    if (!this.cursor && document.getElementById('stage')) this.cursor = new SolderPointer(this);
+    this.cursor?.update(this._t);
     const sim = this.sim, iron = sim.iron, A = this.alloy;
     // تحريك اللوحة والقطع والكاميرا
     if (this.flipAnim) {

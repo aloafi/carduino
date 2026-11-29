@@ -12,6 +12,7 @@ applyIcons();
 import { Lab, EXAMPLES, ARD_POS, PI_POS, BAT_POS, DMM_POS, TRAY_POS } from './lab.js';
 import { Guide } from './guide.js';
 import { initBuilder } from './builderUI.js';
+import { initCatalog } from './catalogUI.js';
 import { ArduinoRuntime, ARDUINO_EXAMPLES } from './arduino.js';
 import { PiRuntime, PI_EXAMPLES } from './pi.js';
 import { SolderBench } from './solder.js';
@@ -284,7 +285,7 @@ canvas.addEventListener('pointerdown', (e) => {
   const p = rel(e);
   if (app.mode === 'solder') {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
-    solder.setPointer(p.x, p.y); solder.pointerDown(); return;
+    solder.setPointer(p.x, p.y); solder.cursor?.move(p.x, p.y, e.pointerType !== 'mouse'); solder.pointerDown(); return;
   }
   down = { ...p, t: performance.now(), id: e.pointerId, touch: e.pointerType !== 'mouse', button: e.button };
   if (e.button === 0 || e.pointerType !== 'mouse') {
@@ -294,7 +295,7 @@ canvas.addEventListener('pointerdown', (e) => {
 });
 canvas.addEventListener('pointermove', (e) => {
   const p = rel(e);
-  if (app.mode === 'solder') { solder.setPointer(p.x, p.y); return; }
+  if (app.mode === 'solder') { solder.setPointer(p.x, p.y); solder.cursor?.move(p.x, p.y, e.pointerType !== 'mouse'); return; }
   if (e.pointerType === 'touch' && down) return;
   const t = lab.hover(p.x, p.y, e.pointerType !== 'mouse');
   const tip = $('#tooltip');
@@ -317,7 +318,7 @@ const up = (e) => {
 };
 canvas.addEventListener('pointerup', up);
 canvas.addEventListener('pointercancel', up);
-canvas.addEventListener('pointerleave', () => { $('#tooltip').style.display = 'none'; if (app.mode === 'solder') solder.pointerUp(); });
+canvas.addEventListener('pointerleave', (e) => { $('#tooltip').style.display = 'none'; if (app.mode === 'solder') { solder.pointerUp(); if (e.pointerType === 'mouse') { solder.pointer = null; solder.pointerLocal = null; } } });
 canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 
 window.addEventListener('keydown', (e) => {
@@ -452,7 +453,7 @@ lab.on('change', saveSoon);
 
 // ———————————————————————————— الأوضاع
 function setMode(m) {
-  app.mode = m;
+  app.mode = m; if (m !== 'solder') solder.cursor?.hide(); renderer.shadowMap.needsUpdate = true; perf.wake = performance.now() + 1500;
   document.body.classList.toggle('mode-solder', m === 'solder');
   document.body.classList.toggle('mode-lab', m === 'lab');
   $$('.modes button').forEach((b) => b.classList.toggle('active', b.dataset.mode === m));
@@ -509,6 +510,7 @@ app.celebrate = celebrate;
 const guide = new Guide(app);
 app.guide = guide;
 initBuilder(app);
+initCatalog(app);
 function renderHome() {
   const prog = store.get('progress', {});
   const total = LESSONS.length, doneN = LESSONS.filter((l) => prog[l.id]).length;
@@ -524,7 +526,7 @@ function renderHome() {
   $$('#path [data-l]').forEach((b) => (b.onclick = () => guide.open(b.dataset.l)));
 }
 app.showHome = () => { renderHome(); $('#home').classList.remove('hidden'); };
-app.hideHome = () => $('#home').classList.add('hidden');
+app.hideHome = () => { $('#home').classList.add('hidden'); renderer.shadowMap.needsUpdate = true; app.wake?.(1500); };
 $('#hLab').onclick = () => { app.hideHome(); setMode('lab'); };
 $('#hSolder').onclick = () => { app.hideHome(); setMode('solder'); };
 $('#hLearn').onclick = () => { const prog = store.get('progress', {}); const n = LESSONS.find((l) => !prog[l.id]) || LESSONS[0]; guide.open(n.id); };
@@ -705,19 +707,53 @@ function onResize() {
   if (r.width < 600) { camera.fov = 46; solder.camera.fov = 50; } else { camera.fov = 42; solder.camera.fov = 40; }
   camera.updateProjectionMatrix(); solder.camera.updateProjectionMatrix();
 }
-new ResizeObserver(onResize).observe($('#stage'));
+new ResizeObserver(() => { onResize(); renderer.shadowMap.needsUpdate = true; wake(); }).observe($('#stage'));
 let lastT = performance.now(), elapsed = 0;
+// ——— الرسم عند الحاجة: المشهد الثابت ما يُعاد رسمه، والظلال تُحدَّث فقط لما يتغير شي
+const perf = { wake: performance.now(), frames: 0, slow: 0, acc: 0, n: 0, skipped: 0, pr: Math.min(window.devicePixelRatio, 2) };
+const wake = (ms = 1200) => { perf.wake = Math.max(perf.wake, performance.now() + ms); };
+app.wake = wake; app.perf = perf;
+renderer.shadowMap.autoUpdate = false; renderer.shadowMap.needsUpdate = true;
+const shadowsDirty = () => { renderer.shadowMap.needsUpdate = true; wake(); };
+controls.addEventListener('change', () => wake(400));
+for (const ev of ['pointermove', 'pointerdown', 'wheel', 'touchstart', 'keydown']) addEventListener(ev, () => wake(), { passive: true });
+for (const ev of ['change', 'added', 'sim', 'select', 'press', 'tool', 'meter']) lab.on(ev, shadowsDirty);
+const homeOpen = () => !$('#home').classList.contains('hidden');
+/** دقة متكيفة: لو الإطارات بطيئة باستمرار ننزل دقة الرسم بدل ما يتجمد الموقع */
+function adapt(ms) {
+  perf.acc += ms; perf.n++;
+  if (perf.n < 8 || perf.acc < 1500) return; // نقيّم كل ~1.5 ثانية من الرسم الفعلي
+  const avg = perf.acc / perf.n; perf.acc = 0; perf.n = 0;
+  const max = Math.min(window.devicePixelRatio, 2);
+  let pr = perf.pr;
+  if (avg > 34 && pr > 0.75) pr = Math.max(0.75, +(pr - 0.25).toFixed(2));
+  else if (avg < 20 && pr < max) pr = Math.min(max, +(pr + 0.25).toFixed(2));
+  if (pr !== perf.pr) { perf.pr = pr; renderer.setPixelRatio(pr); onResize(); }
+}
 function loop() {
-  if (app.boardsOpen) { lastT = performance.now(); requestAnimationFrame(loop); return; }
-  const now = performance.now(); const raw = (now - lastT) / 1000; const dt = Math.min(0.05, raw); lastT = now; elapsed += dt; const t = elapsed;
+  requestAnimationFrame(loop);
+  const now = performance.now(); const raw = (now - lastT) / 1000; const dt = Math.min(0.05, raw); lastT = now;
+  if (app.boardsOpen || document.hidden) return;
+  elapsed += dt; const t = elapsed;
   if (tween) {
     tween.t = Math.min(1, tween.t + dt / 0.8); const k = 1 - Math.pow(1 - tween.t, 3);
     camera.position.lerpVectors(tween.p0, tween.p1, k); controls.target.lerpVectors(tween.t0, tween.t1, k);
     if (tween.t >= 1) tween = null;
+    wake(300);
   }
-  if (app.mode === 'lab') { controls.update(); lab.frame(dt, t); renderer.render(scene, camera); }
-  else { solderControls.update(); solder.update(Math.min(0.25, raw)); renderer.render(solder.scene, solder.camera); } // الفيزياء بالزمن الحقيقي حتى لو الإطارات بطيئة
-  requestAnimationFrame(loop);
+  const t0 = performance.now();
+  if (app.mode === 'lab') {
+    controls.update(); lab.frame(dt, t);
+    const busy = tween || app.arduinoRT.running || app.piRT.running || lab.isAnimating() || guide.lesson;
+    if (homeOpen() || (!busy && now > perf.wake)) { perf.skipped++; return; } // المختبر مغطّى أو ساكن
+    if (busy && ++perf.frames % 8 === 0) renderer.shadowMap.needsUpdate = true;
+    renderer.render(scene, camera);
+  } else {
+    solderControls.update(); solder.update(Math.min(0.25, raw)); // الفيزياء بالزمن الحقيقي حتى لو الإطارات بطيئة
+    renderer.shadowMap.needsUpdate = true;
+    renderer.render(solder.scene, solder.camera);
+  }
+  adapt(Math.max(raw * 1000, performance.now() - t0));
 }
 
 // ———————————————————————————— البدء

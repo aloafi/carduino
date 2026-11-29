@@ -167,7 +167,10 @@ export function makeBattery() {
   const minus = new THREE.Mesh(new THREE.CylinderGeometry(1.35, 1.35, 1.0, 8, 1, true), M.metal()); minus.position.set(BAT.minusX, BAT.H + 0.5, 0); g.add(minus);
   const minusTop = new THREE.Mesh(new THREE.TorusGeometry(1.1, 0.25, 6, 12), M.metal()); minusTop.rotation.x = Math.PI / 2; minusTop.position.set(BAT.minusX, BAT.H + 1.0, 0); g.add(minusTop);
   g.userData.kind = 'battery';
+  let lastV = null;
   g.userData.setLabel = (v) => {
+    if (v === lastV) return; lastV = v; // نفس الجهد: لا نعيد رسم النسيج
+    sideM.map?.dispose();
     const t = canvasTex(512, 1024, (c, w, h) => {
       const grd = c.createLinearGradient(0, 0, 0, h); grd.addColorStop(0, '#ffcf2e'); grd.addColorStop(0.5, '#ff9c1a'); grd.addColorStop(1, '#1b1b1b');
       c.fillStyle = grd; c.fillRect(0, 0, w, h);

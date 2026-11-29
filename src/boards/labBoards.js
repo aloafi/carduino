@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import { buildBoard } from './build.js';
 import { BOARD } from './defs.js';
 import { PM, mesh } from './parts3d.js';
+import { mergeStatic } from '../core/merge.js';
 
 const STANDOFF = 1.2;
 
@@ -16,6 +17,8 @@ function mount(def) {
     g.add(mesh(new THREE.CylinderGeometry(0.45, 0.45, STANDOFF, 12), PM.brushed(), x, STANDOFF / 2, z));
   }
   b.setPower(true);
+  // المختبر ما يحتاج اختيار قطع اللوحة منفردة: ندمجها (أقل نداءات رسم بكثير)
+  g.userData.merged = mergeStatic(g, (o) => o.isSprite || o.material?.transparent || o.userData?.dynamic);
   g.userData.board = b;
   return { g, b };
 }
