@@ -6,3 +6,4 @@ public/pyodide
 bt.html
 test-results/
 playwright-report/
+.dbg/

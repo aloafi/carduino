@@ -4,7 +4,7 @@ import { BUILDERS, PM, box, mesh, legs } from './parts3d.js';
 import { boardPins } from './defs.js';
 
 export const T = 0.63; // سماكة اللوحة 1.6mm
-const S = 36; // بكسل لكل وحدة في نسيج اللوحة
+const S = 52; // بكسل لكل وحدة في نسيج اللوحة (أعلى = طباعة ومسارات أوضح)
 
 function rng(seed) { let s = 0; for (const c of seed) s = (s * 31 + c.charCodeAt(0)) >>> 0; return () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; }; }
 function shade(hex, k) { const c = new THREE.Color(hex); const h = {}; c.getHSL(h); c.setHSL(h.h, Math.min(1, h.s * (k > 1 ? 0.95 : 1)), Math.max(0, Math.min(1, h.l * k + (k > 1 ? 0.03 : 0)))); return '#' + c.getHexString(); }
@@ -20,6 +20,29 @@ function boardShape(def, withHoles = true) {
     for (const hd of def.headers) if (hd.rings) for (const p of hd.pins) { const h = new THREE.Path(); h.absarc(p.x, -p.z, 0.78, 0, Math.PI * 2, true); s.holes.push(h); }
   }
   return s;
+}
+
+/** خرائط واقعية من طبقة الألوان: قناع لامع، وسائد معدنية بدون طلاء، طباعة مطفية، ومسارات بارزة تحت القناع.
+ *  ORM: R = طبقة الطلاء الشفاف، G = الخشونة، B = المعدنية. والبروز في خريطة منفصلة. (بنصف الدقة لتوفير الوقت) */
+function pbrMaps(c, cols) {
+  const w = Math.max(2, c.width >> 1), h = Math.max(2, c.height >> 1);
+  const tmp = document.createElement('canvas'); tmp.width = w; tmp.height = h;
+  const tg = tmp.getContext('2d', { willReadFrequently: true }); tg.drawImage(c, 0, 0, w, h);
+  const src = tg.getImageData(0, 0, w, h).data;
+  const rgb = (x) => { const k = new THREE.Color(x); return [k.r * 255, k.g * 255, k.b * 255]; };
+  //         لون             طلاء  خشونة  معدن  بروز
+  const K = [[rgb(cols.mask), 1, 0.42, 0, 0.30], [rgb(cols.pour), 1, 0.42, 0, 0.36], [rgb(cols.trace), 1, 0.38, 0, 0.58],
+    [rgb(cols.pad), 0, 0.26, 1, 0.78], [rgb(cols.silk), 0.25, 0.78, 0, 0.64], [[17, 17, 17], 0, 0.9, 0, 0]];
+  const orm = document.createElement('canvas'); orm.width = w; orm.height = h; const og = orm.getContext('2d'); const oi = og.createImageData(w, h); const od = oi.data;
+  const bmp = document.createElement('canvas'); bmp.width = w; bmp.height = h; const bg = bmp.getContext('2d'); const bi = bg.createImageData(w, h); const bd = bi.data;
+  for (let i = 0; i < src.length; i += 4) {
+    const r = src[i], g = src[i + 1], b = src[i + 2]; let best = K[0], bd2 = 1e9;
+    for (const k of K) { const q = k[0]; const d = (r - q[0]) ** 2 + (g - q[1]) ** 2 + (b - q[2]) ** 2; if (d < bd2) { bd2 = d; best = k; } }
+    od[i] = best[1] * 255; od[i + 1] = best[2] * 255; od[i + 2] = best[3] * 255; od[i + 3] = 255;
+    bd[i] = bd[i + 1] = bd[i + 2] = best[4] * 255; bd[i + 3] = 255;
+  }
+  og.putImageData(oi, 0, 0); bg.putImageData(bi, 0, 0);
+  return { orm, bump: bmp };
 }
 
 // تحويل إحداثي محلي لقطعة إلى إحداثي اللوحة
@@ -253,8 +276,11 @@ export function buildBoard(def) {
       g.fillStyle = '#f1f1f1'; g.fillRect(bx - 1.5 * S, by - 0.35 * S, 3 * S, 0.7 * S); g.fillStyle = '#111';
       for (let i = 0; i < 30; i++) if (r2() < 0.55) g.fillRect(bx - 1.4 * S + i * 0.093 * S, by - 0.28 * S, 0.05 * S + r2() * 0.04 * S, 0.56 * S);
     }
-    const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8;
+    const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 16;
     t.repeat.set(1 / W, 1 / D); t.offset.set(0.5, 0.5);
+    const m = pbrMaps(c, { mask: def.color, pour, trace: tr, pad: padCol, silk: def.silkColor });
+    const tex = (cv) => { const x = new THREE.CanvasTexture(cv); x.anisotropy = 8; x.repeat.copy(t.repeat); x.offset.copy(t.offset); return x; };
+    t.userData.orm = tex(m.orm); t.userData.bump = tex(m.bump);
     return t;
   };
 
@@ -264,11 +290,12 @@ export function buildBoard(def) {
   const pcb = mesh(core, edge); group.add(pcb);
   const topTex = mk('top'), botTex = mk('bottom');
   const topG = new THREE.ShapeGeometry(shape, 20); topG.rotateX(-Math.PI / 2); topG.translate(0, T + 0.003, 0);
-  const topM = new THREE.MeshPhysicalMaterial({ map: topTex, roughness: 0.42, clearcoat: 0.35, clearcoatRoughness: 0.35 });
+  const pbr = (tx, cc) => ({ map: tx, roughnessMap: tx.userData.orm, metalnessMap: tx.userData.orm, clearcoatMap: tx.userData.orm, roughness: 1, metalness: 1, bumpMap: tx.userData.bump, bumpScale: 1.2, clearcoat: cc, clearcoatRoughness: 0.3 });
+  const topM = new THREE.MeshPhysicalMaterial(pbr(topTex, 0.45));
   const top = mesh(topG, topM); top.receiveShadow = true; group.add(top);
   // ShapeGeometry UV = (x, y) → v = y/D+0.5. للوجه السفلي نعكس
   const botG = new THREE.ShapeGeometry(shape, 20); botG.rotateX(-Math.PI / 2); botG.scale(1, -1, 1); botG.translate(0, -0.003, 0);
-  const botM = new THREE.MeshPhysicalMaterial({ map: botTex, roughness: 0.45, clearcoat: 0.3 });
+  const botM = new THREE.MeshPhysicalMaterial(pbr(botTex, 0.35));
   { const uv = botG.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setY(i, -uv.getY(i)); }
   group.add(mesh(botG, botM));
   [pcb, top].forEach((m) => (m.userData.part = 'pcb'));

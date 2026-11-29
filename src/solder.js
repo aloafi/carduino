@@ -85,7 +85,7 @@ export class SolderBench {
   // ——————————————————————————— المشهد
   build() {
     const s = this.scene;
-    s.background = canvasTex(16, 512, (c) => { const g = c.createLinearGradient(0, 0, 0, 512); g.addColorStop(0, '#dfe8f2'); g.addColorStop(1, '#efe4d3'); c.fillStyle = g; c.fillRect(0, 0, 16, 512); });
+    s.background = canvasTex(16, 512, (c) => { const g = c.createLinearGradient(0, 0, 0, 512); g.addColorStop(0, '#f2f2f0'); g.addColorStop(1, '#e4e3df'); c.fillStyle = g; c.fillRect(0, 0, 16, 512); });
     s.add(new THREE.HemisphereLight(0xf2f6ff, 0x4a3b2c, 0.75));
     const key = new THREE.DirectionalLight(0xfff3e2, 2.2); key.position.set(40, 160, 90); key.castShadow = true;
     key.shadow.mapSize.set(2048, 2048); Object.assign(key.shadow.camera, { left: -100, right: 100, top: 80, bottom: -80, near: 10, far: 400 }); key.shadow.bias = -0.0003; key.shadow.normalBias = 0.02; s.add(key);

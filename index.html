@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover" />
   <title>ومضة — مختبر الإلكترونيات ثلاثي الأبعاد</title>
   <meta name="description" content="تعلّم الإلكترونيات بيدك: بريدبورد، أردوينو، راسبيري باي ولحام في مختبر ثلاثي الأبعاد واقعي، مع مدرب يجهّز القطع ويوريك ثم تطبّق بنفسك." />
-  <meta name="theme-color" content="#ffd23f" />
-  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><rect width='64' height='64' rx='16' fill='%23ffd23f'/><path d='M36 8 16 36h13l-4 20 23-30H35z' fill='%231b1b2f'/></svg>" />
+  <meta name="theme-color" content="#f7f7f5" />
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><rect width='64' height='64' rx='17' fill='%2318181b'/><path d='M36 9 17 36h13l-4 19 21-27H35z' fill='%23f5a524'/></svg>" />
   <link rel="preload" href="/fonts/thmanyahsans-Bold.woff2" as="font" type="font/woff2" crossorigin />
   <link rel="preload" href="/fonts/thmanyahsans-Regular.woff2" as="font" type="font/woff2" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet" />
@@ -14,22 +14,9 @@
 <body>
 <svg width="0" height="0" style="position:absolute">
   <defs>
-    <symbol id="mascot" viewBox="0 0 120 150">
-      <g class="m-legs" stroke="#1b1b2f" stroke-width="5" stroke-linecap="round" fill="none">
-        <path d="M46 112 L46 128 L40 140" class="leg-a" stroke="#9aa3ad"/>
-        <path d="M74 112 L74 142" class="leg-k" stroke="#9aa3ad"/>
-        <path d="M46 112 L46 128 L40 140" stroke="#1b1b2f" stroke-width="9" opacity=".18"/>
-      </g>
-      <g class="m-body">
-        <rect x="22" y="98" width="76" height="16" rx="5" fill="#ffb703" stroke="#1b1b2f" stroke-width="4.5"/>
-        <path d="M28 100 V52 a32 32 0 0 1 64 0 V100 Z" fill="#ffd23f" stroke="#1b1b2f" stroke-width="4.5"/>
-        <path d="M38 50 a22 22 0 0 1 16 -20" stroke="#fff" stroke-width="6" stroke-linecap="round" fill="none" opacity=".85"/>
-        <g class="m-eyes"><ellipse cx="48" cy="64" rx="6" ry="8" fill="#1b1b2f"/><ellipse cx="72" cy="64" rx="6" ry="8" fill="#1b1b2f"/><circle cx="50" cy="61" r="2.2" fill="#fff"/><circle cx="74" cy="61" r="2.2" fill="#fff"/></g>
-        <g class="m-happy"><path d="M42 66 q6 -8 12 0" stroke="#1b1b2f" stroke-width="4.5" fill="none" stroke-linecap="round"/><path d="M66 66 q6 -8 12 0" stroke="#1b1b2f" stroke-width="4.5" fill="none" stroke-linecap="round"/></g>
-        <ellipse cx="38" cy="78" rx="6" ry="4" fill="#ff8fa3" opacity=".8"/><ellipse cx="82" cy="78" rx="6" ry="4" fill="#ff8fa3" opacity=".8"/>
-        <path class="m-mouth" d="M52 80 q8 9 16 0" stroke="#1b1b2f" stroke-width="4.5" fill="#ff6b6b" stroke-linejoin="round"/>
-      </g>
-      <g class="m-spark" fill="#ffd23f" stroke="#1b1b2f" stroke-width="3.5" stroke-linejoin="round"><path d="M98 14 l4 10 10 4 -10 4 -4 10 -4 -10 -10 -4 10 -4z"/><path d="M14 26 l2.5 6 6 2.5 -6 2.5 -2.5 6 -2.5 -6 -6 -2.5 6 -2.5z"/></g>
+    <symbol id="mascot" viewBox="0 0 64 64">
+      <rect x="2" y="2" width="60" height="60" rx="17" fill="#18181b"/>
+      <path d="M36 9 17 36h13l-4 19 21-27H35z" fill="#f5a524"/>
     </symbol>
   </defs>
 </svg>
@@ -40,14 +27,15 @@
       <div><b>ومضة</b><small>مختبر الإلكترونيات</small></div>
     </button>
     <nav class="modes">
-      <button data-mode="lab" class="active"><span>🔌</span> المختبر</button>
-      <button data-mode="solder"><span>🔥</span> اللحام</button>
-      <button data-open-boards class="boards-tab"><span>🤖</span> اللوحات</button>
+      <button data-mode="lab" class="active" data-ic="plug"> المختبر</button>
+      <button data-mode="solder" data-ic="flame"> اللحام</button>
+      <button data-open-boards class="boards-tab" data-ic="cpu"> اللوحات</button>
     </nav>
     <div class="actions">
-      <button id="btnLessons" class="c-btn yellow" title="مسار التعلّم">🎓 <span class="lbl">الدروس</span></button>
-      <button id="btnCode" class="c-btn" title="محرر الكود">💻 <span class="lbl">الكود</span></button>
-      <button id="btnAI" class="c-btn pink">✨ <span class="lbl">ومضة AI</span></button>
+      <button id="btnBuild" class="c-btn primary" title="صف فكرتك والذكاء الاصطناعي يبنيها معك" data-ic="wand"> <span class="lbl">ابنِ فكرتي</span></button>
+      <button id="btnLessons" class="c-btn" title="مسار التعلّم" data-ic="learn"> <span class="lbl">الدروس</span></button>
+      <button id="btnCode" class="c-btn" title="محرر الكود" data-ic="code"> <span class="lbl">الكود</span></button>
+      <button id="btnAI" class="c-btn" title="اسأل المساعد" data-ic="sparkles"> <span class="lbl">المساعد</span></button>
     </div>
   </header>
 
@@ -55,16 +43,23 @@
     <canvas id="c"></canvas>
 
     <aside id="palette" class="lab-only">
-      <button data-tool="select" class="active" title="تحديد / ضغط الأزرار (1)"><i>👆</i><span>تحديد</span></button>
-      <button data-tool="wire" title="سلك توصيل (2)"><i>🧵</i><span>سلك</span></button>
-      <button data-tool="resistor" title="مقاومة (3)"><i>〰️</i><span>مقاومة</span></button>
-      <button data-tool="led" title="LED (4)"><i>💡</i><span>LED</span></button>
-      <button data-tool="button" title="زر ضغاط (5)"><i>🔘</i><span>زر</span></button>
-      <button data-tool="buzzer" title="طنّان (6)"><i>🔊</i><span>طنّان</span></button>
-      <button data-tool="pot" title="مقاومة متغيرة (7)"><i>🎛️</i><span>متغيرة</span></button>
-      <button data-tool="ldr" title="حساس ضوء (8)"><i>☀️</i><span>LDR</span></button>
+      <button data-tool="select" class="active" title="تحديد / ضغط الأزرار (1)"><i data-ic="pointer"></i><span>تحديد</span></button>
+      <button data-tool="wire" title="سلك توصيل (2)"><i data-ic="cable"></i><span>سلك</span></button>
+      <button data-tool="resistor" title="مقاومة (3)"><i data-ic="resistor"></i><span>مقاومة</span></button>
+      <button data-tool="led" title="LED (4)"><i data-ic="led"></i><span>LED</span></button>
+      <button data-tool="button" title="زر ضغاط (5)"><i data-ic="button"></i><span>زر</span></button>
+      <button data-tool="buzzer" title="طنّان (6)"><i data-ic="buzzer"></i><span>طنّان</span></button>
+      <button data-tool="pot" title="مقاومة متغيرة (7)"><i data-ic="pot"></i><span>متغيرة</span></button>
+      <button data-tool="ldr" title="حساس ضوء (8)"><i data-ic="ldr"></i><span>LDR</span></button>
       <div class="sep"></div>
-      <button data-tool="meter" title="ملتيميتر (9)"><i>🔬</i><span>ملتيميتر</span></button>
+      <div class="sep"></div>
+      <button data-mod="servo" title="سيرفو SG90 — يتحرك لزاوية"><i data-ic="servo"></i><span>سيرفو</span></button>
+      <button data-mod="hcsr04" title="حساس مسافة HC-SR04"><i data-ic="radar"></i><span>مسافة</span></button>
+      <button data-mod="lcd" title="شاشة LCD 16×2 (I2C)"><i data-ic="monitor"></i><span>شاشة</span></button>
+      <button data-mod="tmp36" title="حساس حرارة TMP36"><i data-ic="temp"></i><span>حرارة</span></button>
+      <button data-mod="pir" title="حساس حركة PIR"><i data-ic="motion"></i><span>حركة</span></button>
+      <div class="sep"></div>
+      <button data-tool="meter" title="ملتيميتر (9)"><i data-ic="meter"></i><span>قياس</span></button>
     </aside>
 
     <div id="hint" class="lab-only"></div>
@@ -88,6 +83,7 @@
         <div class="coach-btns">
           <button id="gShow" class="c-btn sky">👀 وريني</button>
           <button id="gHint" class="c-btn yellow">💡 تلميح</button>
+          <button id="gDo" class="c-btn primary hidden">سوّها عني</button>
           <button id="gAsk" class="c-btn pink">✨ اسأل ومضة</button>
         </div>
       </div>
@@ -98,24 +94,24 @@
         <button id="warnChip" class="chip ok">✓ الدائرة سليمة</button>
       </div>
       <div class="group views">
-        <button data-view="overview" title="منظر عام">🗺️</button>
-        <button data-view="breadboard" title="البريدبورد">🧩</button>
-        <button data-view="tray" title="صينية القطع">🧺</button>
-        <button data-view="arduino" title="الأردوينو">🟦</button>
-        <button data-view="pi" title="الراسبيري">🟩</button>
-        <button data-view="dmm" title="الملتيميتر">🔬</button>
+        <button data-view="overview" title="منظر عام" data-ic="map"></button>
+        <button data-view="breadboard" title="البريدبورد" data-ic="layers"></button>
+        <button data-view="tray" title="صينية القطع" data-ic="tray"></button>
+        <button data-view="arduino" title="الأردوينو" data-ic="cpu"></button>
+        <button data-view="pi" title="الراسبيري" data-ic="chip"></button>
+        <button data-view="dmm" title="الملتيميتر" data-ic="meter"></button>
       </div>
       <div class="group">
-        <select id="exampleSel" title="دوائر جاهزة"><option value="">⚡ دوائر جاهزة…</option></select>
-        <button id="btnUndo" title="تراجع (Ctrl+Z)">↶</button>
-        <button id="btnRedo" title="إعادة">↷</button>
-        <button id="btnFlow" class="on" title="إظهار حركة التيار">〰️</button>
-        <button id="btnSound" class="on" title="الصوت">🔊</button>
-        <button id="btnClear" title="مسح الكل">🗑️</button>
+        <select id="exampleSel" title="دوائر جاهزة"><option value="">دوائر جاهزة</option></select>
+        <button id="btnUndo" title="تراجع (Ctrl+Z)" data-ic="undo"></button>
+        <button id="btnRedo" title="إعادة" data-ic="redo"></button>
+        <button id="btnFlow" class="on" title="إظهار حركة التيار" data-ic="flow"></button>
+        <button id="btnSound" class="on" title="الصوت" data-ic="sound"></button>
+        <button id="btnClear" title="مسح الكل" data-ic="trash"></button>
         <span class="sb-sep"></span>
-        <button id="btnSaveP" title="حفظ المشروع كملف">💾</button>
-        <button id="btnOpenP" title="فتح ملف مشروع">📂</button>
-        <button id="btnShareP" title="نسخ رابط مشاركة">🔗</button>
+        <button id="btnSaveP" title="حفظ المشروع كملف" data-ic="save"></button>
+        <button id="btnOpenP" title="فتح ملف مشروع" data-ic="open"></button>
+        <button id="btnShareP" title="نسخ رابط مشاركة" data-ic="share"></button>
       </div>
     </div>
     <div id="warnList" class="panel hidden"></div>
@@ -261,21 +257,37 @@
       <section class="hero">
         <svg class="hero-mascot"><use href="#mascot"/></svg>
         <div>
-          <h1>هلا! أنا <span>ومضة</span> ⚡</h1>
-          <p>مدرّبك في الإلكترونيات. أجهّز لك القطع، أوريك وين تروح، وأنت تطبّق بيدك على طاولة حقيقية — بريدبورد، أردوينو، راسبيري باي، ولحام.</p>
+          <h1>ومضة</h1>
+          <p>ابنِ، برمج، والحم — في مختبر إلكترونيات ثلاثي الأبعاد.</p>
           <div class="home-stats" id="homeStats"></div>
         </div>
       </section>
+      <form class="idea-box" id="homeIdea">
+        <i data-ic="wand" class="ib-ic"></i>
+        <input id="homeIdeaIn" type="text" maxlength="400" placeholder="صف فكرتك… مثلاً: إشارة مرور تشتغل بزر" autocomplete="off" />
+        <button class="c-btn primary" type="submit">ابنِ</button>
+      </form>
+      <div class="idea-chips" id="ideaChips"></div>
       <section class="home-cards">
-        <button class="hcard learn" id="hLearn"><span class="hc-emoji">🎓</span><b>تعلّم خطوة بخطوة</b><small>دروس عملية: أوريك ثم تطبّق</small></button>
-        <button class="hcard lab" id="hLab"><span class="hc-emoji">🔬</span><b>المختبر الحر</b><small>ابنِ أي دائرة وبرمجها</small></button>
-        <button class="hcard solder" id="hSolder"><span class="hc-emoji">🔥</span><b>محطة اللحام</b><small>تدرّب على نقطة مثالية</small></button>
-        <button class="hcard boards" data-open-boards><span class="hc-emoji">🤖</span><b>مختبر اللوحات</b><small>8 لوحات: فكّ، ركّب، وصّل، وشغّل</small><i class="new-tag">جديد</i></button>
+        <button class="hcard learn" id="hLearn"><span class="hc-emoji" data-ic="learn"></span><b>تعلّم</b><small>دروس خطوة بخطوة</small></button>
+        <button class="hcard lab" id="hLab"><span class="hc-emoji" data-ic="plug"></span><b>المختبر</b><small>بريدبورد وقطع وأردوينو</small></button>
+        <button class="hcard solder" id="hSolder"><span class="hc-emoji" data-ic="flame"></span><b>اللحام</b><small>محطة لحام واقعية</small></button>
+        <button class="hcard boards" data-open-boards><span class="hc-emoji" data-ic="cpu"></span><b>اللوحات</b><small>8 لوحات تطوير</small></button>
       </section>
-      <h3 class="path-title">🗺️ مسار التعلّم</h3>
+      <h3 class="path-title">مسار التعلّم</h3>
       <div id="path"></div>
     </div>
   </div>
+
+  <div id="buildModal" class="modal hidden"><div class="modal-card build-card">
+    <div class="bd-head"><h2><i data-ic="wand"></i> ابنِ فكرتي</h2><button id="bdClose" class="mini-btn" title="إغلاق">✕</button></div>
+    <form class="idea-box" id="bdForm">
+      <input id="bdIn" type="text" maxlength="400" placeholder="صف فكرتك… مثلاً: جرس باب يصفّر لما أحد يقرب" autocomplete="off" />
+      <button class="c-btn primary" type="submit">ابنِ</button>
+    </form>
+    <div class="idea-chips" id="bdChips"></div>
+    <div id="bdBody"></div>
+  </div></div>
 
   <div id="lessonIntro" class="modal hidden"><div class="modal-card">
     <div class="li-body"></div>
@@ -297,7 +309,7 @@
     <div id="ipcBody"></div>
   </div></div>
   <div id="toasts"></div>
-  <div id="loading"><div class="ld"><svg class="logo pulse"><use href="#mascot"/></svg><p id="loadTxt">جاري تجهيز الطاولة…</p><div class="load-bar"><i id="loadBar"></i></div></div></div>
+  <div id="loading"><div class="ld"><svg class="logo pulse"><use href="#mascot"/></svg><p id="loadTxt">جاري التجهيز…</p><div class="load-bar"><i id="loadBar"></i></div></div></div>
 </div>
 <script type="module" src="/src/main.js"></script>
 </body>

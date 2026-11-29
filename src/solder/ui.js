@@ -54,7 +54,8 @@ export function mountSolderUI({ solder, $, $$, esc, toast, askAI, ensureAudio, s
   S.on('buzz', (b) => setBuzz(b));
   S.on('report', (r) => renderReport(r));
   S.on('project', () => { $('#shReport').innerHTML = ''; bagSig = ''; });
-  S.on('tool', (t) => { const c = S.app.renderer?.domElement; if (c) c.style.cursor = t === 'hand' || t === 'inspect' ? 'crosshair' : 'none'; S.emit('update'); });
+  // مؤشر الماوس ظاهر دائماً: يد للتحريك، وتصويب دقيق لبقية الأدوات
+  S.on('tool', (t) => { const c = S.app.renderer?.domElement; if (c) c.style.cursor = t === 'hand' ? 'grab' : t === 'inspect' ? 'zoom-in' : 'crosshair'; S.emit('update'); });
   S.on('inspect', (r) => renderInspect(r));
   // ——— تقرير IPC
   $('#shIPC').onclick = () => openIPC();

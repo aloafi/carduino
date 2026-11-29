@@ -1,6 +1,7 @@
 // ومضة — مشغّل الدروس الموجّهة: المدرب يجهّز ← يوري ← المتدرب يطبّق ← تحقق تلقائي
 import { LESSONS, newTracker, track } from './lessons.js';
 import { COMP_NAMES } from './sim.js';
+import { icon } from './core/icons';
 
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -30,6 +31,7 @@ export class Guide {
     $('#gAsk').onclick = () => { const s = this.step; app.askAI(`أنا في درس «${this.lesson.title}» الخطوة ${this.i + 1}: «${s.do}». شوف وضعي الحالي ووجّهني للخطوة بدون ما تحلها عني بالكامل.`); };
     $('#gExit').onclick = () => { if (confirm('تبغى تطلع من الدرس؟ (تقدر ترجع له من مسار التعلم)')) this.exit(); };
     $('#gMin').onclick = () => $('#coach').classList.toggle('mini');
+    $('#gDo').onclick = () => this.doForMe();
   }
   get step() { return this.lesson?.steps[this.i]; }
 
@@ -54,7 +56,7 @@ export class Guide {
     const app = this.app;
     app.arduinoRT.stop(); app.piRT.stop();
     app.hideHome();
-    this.lesson = L; this.i = 0; this.tr = newTracker();
+    this.lesson = L; this.i = 0; this.tr = newTracker(); this.claimed = new Set();
     this.stats = { demos: 0, hints: 0, wrong: 0, t0: Date.now() };
     app.setMode(L.mode);
     if (L.mode === 'lab') {
@@ -70,17 +72,21 @@ export class Guide {
     document.body.classList.add('in-lesson');
     $('#coach').classList.remove('hidden', 'mini');
     $('#coachTitle').textContent = `${L.emoji} ${L.title}`;
-    this.say(L.mode === 'lab' && L.parts.length ? 'جهّزت لك القطع في الصينية قدامك 🧺 — يلا نبدأ!' : 'جاهز؟ يلا نبدأ!', '', 'happy');
-    await new Promise((r) => setTimeout(r, 1400));
+    this.say(L.custom ? 'القطع في الصينية 🧺 — اتبع الأشباح الزرقاء' : L.mode === 'lab' && L.parts.length ? 'جهّزت لك القطع في الصينية قدامك 🧺 — يلا نبدأ!' : 'جاهز؟ يلا نبدأ!', '', 'happy');
+    await new Promise((r) => setTimeout(r, L.custom ? 900 : 1400));
     this.go(0);
   }
   go(i) {
     this.i = i; this.typed = false; this.warned = false; this.busy = false;
     const s = this.step, app = this.app;
     this.renderDots();
-    this.say(s.say, s.do, 'talk');
+    this.say(s.say, s.do, 'talk', s.icon);
     $('#gShow').classList.toggle('hidden', !s.ghost || !!this.lesson.challenge);
     $('#gHint').classList.toggle('hidden', !s.hint);
+    $('#gDo').classList.toggle('hidden', !this.lesson.custom);
+    document.querySelectorAll('.hint-pulse').forEach((e) => e.classList.remove('hint-pulse'));
+    if (s.addModule) document.querySelector(`#palette [data-mod="${s.addModule}"]`)?.classList.add('hint-pulse');
+    if (s.run) document.querySelector('#btnRun')?.classList.add('hint-pulse');
     if (this.lesson.mode === 'lab') {
       this.lab.showGhost(this.lesson.challenge ? null : s.ghost);
       if (s.focus) app.goView(s.focus);
@@ -92,11 +98,12 @@ export class Guide {
     if (s.typeCode) this.typeCode(s.typeCode.tab, s.typeCode.code);
     this.check();
   }
-  say(say, doText, mood) {
+  say(say, doText, mood, ic) {
     const c = $('#coach');
     c.dataset.mood = mood || 'talk';
     $('#coachSay').textContent = say;
-    $('#coachDo').innerHTML = doText ? `<span>👉</span> ${esc(doText)}` : '';
+    $('#coachSay').classList.toggle('hidden', !say);
+    $('#coachDo').innerHTML = doText ? `<span class="cd-ic">${ic ? icon(ic) : '👉'}</span> ${esc(doText)}` : '';
     $('#coachDo').classList.toggle('hidden', !doText);
     c.classList.remove('pop'); void c.offsetWidth; c.classList.add('pop');
   }
@@ -117,6 +124,8 @@ export class Guide {
   complete() {
     this.busy = true;
     this.lab.clearGhosts();
+    const s = this.step;
+    if (s?.addModule) this.claimModule(s);
     const praise = ['ممتاز! 👏', 'أحسنت! ✨', 'بالضبط كذا 💯', 'رهيب! 🔥', 'كفو! 🌟', 'تمام التمام ✅'];
     const c = $('#coach'); c.dataset.mood = 'happy';
     $('#coachDo').innerHTML = `<span>✅</span> ${praise[Math.floor(Math.random() * praise.length)]}`;
@@ -126,7 +135,7 @@ export class Guide {
       if (!this.lesson) return;
       if (this.i + 1 < this.lesson.steps.length) this.go(this.i + 1);
       else this.finish();
-    }, 1300);
+    }, this.lesson.custom ? 850 : 1300);
   }
   onAdded(c) {
     const s = this.step;
@@ -186,7 +195,51 @@ export class Guide {
       if (i >= code.length) { clearInterval(this.typer); this.typed = true; const k = code.indexOf('__'); if (k >= 0) { ed.dispatch({ selection: { anchor: k, head: k + (code.startsWith('____', k) ? 4 : 2) }, scrollIntoView: true }); ed.focus(); } this.check(); }
     }, 30);
   }
+  /** يربط الوحدة اللي أضافها المستخدم برقمها المتوقع في الخطة (لو اختلف الرقم نعدّل الأشباح التالية) */
+  claimModule(s) {
+    const got = [...this.lab.components].reverse().find((c) => c.type === s.addModule && !this.claimed.has(c.id));
+    if (!got) return;
+    this.claimed.add(got.id);
+    if (!s.comp || got.id === s.comp) return;
+    const from = s.comp + ':';
+    for (const st of this.lesson.steps.slice(this.i + 1)) if (st.ghost?.t) st.ghost.t = st.ghost.t.map((t) => (t.startsWith(from) ? got.id + ':' + t.slice(from.length) : t));
+  }
+  /** «سوّها عني»: ينفّذ الخطة الحالية مباشرة */
+  async doForMe() {
+    const s = this.step, app = this.app; if (!s || this.busy || this.demoing) return;
+    this.stats.demos++;
+    if (s.addModule) { app.addModuleFor(s.addModule); return; }
+    if (s.ghost) {
+      const g = s.ghost; const lab = this.lab;
+      const c = lab.add(g.type, [...g.t], { ...(g.props || {}) });
+      if (c && lab.inventory) { const it = lab.inventory.find((x) => x.type === g.type && x.left > 0 && (g.type !== 'led' || x.props?.color === g.props?.color) && (g.type !== 'resistor' || x.props?.ohms === g.props?.ohms)); if (it) { c.inv = it.key; lab.syncInventory(); } }
+      return;
+    }
+    if (s.typeCode) {
+      clearInterval(this.typer);
+      app.setCode(s.typeCode.tab, s.typeCode.code); app.openCode(s.typeCode.tab);
+      this.typed = true; this.check(); return;
+    }
+    if (s.run) { await app.runActive(); }
+  }
+  finishCustom() {
+    const L = this.lesson, st = this.stats;
+    const mins = Math.max(1, Math.round((Date.now() - st.t0) / 60000));
+    const m = $('#lessonDone');
+    m.querySelector('.ld-body').innerHTML = `
+      <div class="ld-emoji">${L.emoji}</div>
+      <h2>«${esc(L.title)}» يشتغل!</h2>
+      <div class="ld-tips">${(L.tips || []).slice(0, 3).map((t) => `<span>${icon('sparkles')} ${esc(t)}</span>`).join('')}</div>
+      <div class="ld-stats"><div><b>${mins}</b><small>دقيقة</small></div><div><b>${L.steps.length}</b><small>خطوة</small></div><div><b>${st.demos}</b><small>مساعدة</small></div></div>`;
+    $('#ldNext').classList.add('hidden');
+    $('#ldLab').onclick = () => { m.classList.add('hidden'); this.cleanup(); };
+    $('#ldHome').onclick = () => { m.classList.add('hidden'); this.cleanup(); this.app.showHome(); };
+    m.classList.remove('hidden');
+    this.app.celebrate();
+    this.app.sfx('win');
+  }
   finish() {
+    if (this.lesson.custom) return this.finishCustom();
     const L = this.lesson, st = this.stats;
     let stars = 3; if (st.demos) stars--; if (st.hints > 1 || st.wrong > 2) stars--; stars = Math.max(1, stars);
     const prev = this.progress[L.id] || 0;
@@ -210,6 +263,7 @@ export class Guide {
   cleanup() {
     clearInterval(this.typer);
     this.lesson = null;
+    document.querySelectorAll('.hint-pulse').forEach((e) => e.classList.remove('hint-pulse'));
     this.lab.clearGhosts();
     this.lab.setInventory(null);
     this.app.solder.highlight(-1);

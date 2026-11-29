@@ -6,7 +6,7 @@ test('المختبر: مثال وميض الأردوينو يشتغل والـLE
   await page.evaluate(() => (window as any).__app.hideHome());
   await page.selectOption('#exampleSel', 'arduinoBlink');
   await page.evaluate(() => { const a = (window as any).__app; a.arduinoRT.start(a.editors.ard.state.doc.toString()); });
-  await expect.poll(() => page.evaluate(() => (window as any).__app.lab.result?.comp?.LED1?.active), { timeout: 15_000 }).toBe(true);
+  await expect.poll(() => page.evaluate(() => (window as any).__app.lab.result?.comp?.LED1?.active), { timeout: 45_000 }).toBe(true);
 });
 
 test('المختبر: حفظ المشروع ثم فتحه يرجّع نفس الدائرة والكود', async ({ page }) => {

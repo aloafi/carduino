@@ -9,7 +9,8 @@ import { simulate, LED_COLORS, formatI, formatOhms, COMP_NAMES, ltr } from './si
 import { PI_HEADER } from './pi.js';
 import { makeMultimeter, makeTray, makeCutters, makeUsbCable, ghostify, ghostPulse, textSprite, TRAY } from './props.js';
 
-const PREFIX = { resistor: 'R', led: 'LED', button: 'SW', buzzer: 'BZ', pot: 'POT', ldr: 'LDR', wire: 'W' };
+import { LAB_MODULES, isModule, freeSlot, buildLabModule, lcdReducer } from './labModules.js';
+const PREFIX = { resistor: 'R', led: 'LED', button: 'SW', buzzer: 'BZ', pot: 'POT', ldr: 'LDR', wire: 'W', ...Object.fromEntries(Object.entries(LAB_MODULES).map(([k, v]) => [k, v.prefix])) };
 const MAX_SPAN = { resistor: 9, led: 4.2, button: 4.2, buzzer: 5.2, ldr: 4.2 };
 const WIRE_CYCLE = ['red', 'black', 'yellow', 'green', 'blue', 'orange', 'white', 'purple'];
 export const ARD_POS = new THREE.Vector3(-38, 0, -1);
@@ -132,9 +133,38 @@ export class Lab {
       else if (p.pull === 'DOWN') s.push({ id: 'pipd' + b, p: net, n: 'pi:GND', v: 0, r: 50000, kind: 'pullup', label: 'GPIO' + b });
     }
     s.push({ id: 'bat', p: 'bat:+', n: 'bat:-', v: this.battery.v, r: 1.5, kind: 'battery', label: `البطارية ${this.battery.v}V`, limit: 1.2 });
+    for (const c of this.components) {
+      if (!isModule(c.type) || !this.modPowered(c)) continue;
+      const out = (pin, v) => s.push({ id: `${c.id}:${pin}`, p: this.modPin(c, pin), n: this.modPin(c, 'GND'), v, r: 200, kind: 'sensor', label: `${c.id} ${pin}` });
+      if (c.type === 'tmp36') out('OUT', 0.5 + 0.01 * (c.props.temp ?? 25));
+      if (c.type === 'pir') out('OUT', c.props.motion ? 3.3 : 0);
+      if (c.type === 'hcsr04') out('ECHO', 0);
+    }
     return s;
   }
   netOf = (t) => this.terminals.get(t)?.net ?? t;
+  /** هل الوحدة موصولة بجهد كافٍ؟ (من نتيجة المحاكاة السابقة) */
+  modPowered(c) {
+    const V = this.result?.V; if (!V) return false;
+    const vcc = this.modPin(c, 'VCC'), gnd = this.modPin(c, 'GND'); if (!vcc || !gnd) return false;
+    return (V.get(this.netOf(vcc)) ?? 0) - (V.get(this.netOf(gnd)) ?? 0) >= LAB_MODULES[c.type].vmin;
+  }
+  /** توصيل بالأسلاك فقط (لمعرفة أي منفذ يتحكم بالسيرفو أو يقرأ الحساس) */
+  wired(a, b) { return !!this.wireGroupOf && this.wireGroupOf(a) === this.wireGroupOf(b); }
+  ardPinOf(net) { for (let i = 0; i < 20; i++) if (this.wired(net, i >= 14 ? 'ard:A' + (i - 14) : 'ard:D' + i)) return i; return -1; }
+  lcdOp(o) {
+    this.lcdState = lcdReducer(this.lcdState || { lines: ['', ''], cur: [0, 0], backlight: true }, o);
+    if (o.op === 'init' && !this.components.some((c) => c.type === 'lcd')) this.emit('toast', 'الكود يستخدم شاشة LCD — أضف شاشة من لوحة القطع', 'warn');
+  }
+  async pulseIn(p, level, timeout) {
+    this.ensureSim();
+    const net = p >= 14 ? 'ard:A' + (p - 14) : 'ard:D' + p;
+    const m = this.components.find((c) => c.type === 'hcsr04' && this.wired(this.netOf(this.modPin(c, 'ECHO')), net));
+    let us = 0;
+    if (m && this.modPowered(m) && this.ardPinOf(this.netOf(this.modPin(m, 'TRIG'))) >= 0) us = Math.round((m.props.distance ?? 25) * 58 * (1 + (Math.random() - 0.5) * 0.01));
+    await new Promise((r) => setTimeout(r, us ? Math.max(1, us / 1000) : Math.min(40, timeout / 1000)));
+    return us;
+  }
 
   // ——————————————————————————— المحاكاة
   runSim() {
@@ -155,6 +185,11 @@ export class Lab {
     }
     for (const s of srcs) u(s.p, s.n);
     this.groupOf = f;
+    const wp = new Map(); const wf = (x) => { while (wp.has(x) && wp.get(x) !== x) x = wp.get(x); return x; };
+    for (const c of this.components) if (c.type === 'wire') { const A = wf(this.netOf(c.t[0])), B = wf(this.netOf(c.t[1])); if (A !== B) wp.set(A, B); if (!wp.has(B)) wp.set(B, B); }
+    this.wireGroupOf = wf;
+    const powerSig = this.components.filter((c) => isModule(c.type)).map((c) => (this.modPowered(c) ? 1 : 0)).join('');
+    if (powerSig !== this._powerSig) { this._powerSig = powerSig; this.dirty = true; }
     // أصفر قراءات العُقد العائمة (بقايا عددية بلا معنى فيزيائي)
     for (const c of this.components) {
       const st = r.comp[c.id]; if (!st) continue;
@@ -273,6 +308,7 @@ export class Lab {
     return null;
   }
   add(type, t, props = {}, opts = {}) {
+    if (isModule(type)) return this.addModule(type, props, opts);
     const err = this.validate(type, t);
     if (err) { this.emit('toast', err, 'warn'); return null; }
     if (opts.history !== false) this.pushHistory();
@@ -300,11 +336,32 @@ export class Lab {
     this.emit('added', c);
     return c;
   }
+  /** وحدة (سيرفو/حساس/شاشة): تأخذ مكاناً خلف البريدبورد وأطرافها نقاط توصيل جديدة للأسلاك */
+  addModule(type, props = {}, opts = {}) {
+    const slot = props.slot ?? freeSlot(this.components, type);
+    if (slot == null) { this.emit('toast', 'ما فيه مكان لوحدة جديدة خلف البريدبورد — احذف وحدة أولاً', 'warn'); return null; }
+    if (opts.history !== false) this.pushHistory();
+    const c = { id: opts.id || this.nextId(type), type, t: [], pins: [], props: { ...(LAB_MODULES[type].props || {}), ...props, slot }, burned: false };
+    this.components.push(c);
+    this.rebuild(c);
+    this.dirty = true;
+    this.log({ type: 'add', id: c.id, what: LAB_MODULES[type].name });
+    this.emit('change'); this.emit('added', c);
+    return c;
+  }
+  modPin(c, name) { const i = c.pins.indexOf(name); return i < 0 ? null : c.t[i]; }
   remove(id, history = true) {
     const i = this.components.findIndex((c) => c.id === id);
     if (i < 0) return;
     if (history) this.pushHistory();
     const c = this.components[i];
+    if (isModule(c.type)) {
+      for (const w of this.components.filter((x) => x.type === 'wire' && x.t.some((t) => c.t.includes(t)))) this.remove(w.id, false);
+      const j = this.components.indexOf(c); if (j >= 0) this.components.splice(j, 1);
+      c.t.forEach((t) => this.terminals.delete(t)); this.termList = [...this.terminals.values()];
+      this.disposeObj(id); if (this.selected === id) this.select(null);
+      this.dirty = true; this.emit('change'); return;
+    }
     this.components.splice(i, 1);
     c.t.forEach((t) => this.occupied.delete(t));
     this.disposeObj(id);
@@ -332,6 +389,16 @@ export class Lab {
   }
   rebuild(c) {
     this.disposeObj(c.id);
+    if (isModule(c.type)) {
+      const { obj, pins } = buildLabModule(c, this.root);
+      c.pins = pins.map((p) => p.name); c.t = pins.map((p) => `${c.id}:${p.name}`);
+      pins.forEach((p, k) => this.terminals.set(c.t[k], { id: c.t[k], net: c.t[k], pos: p.pos.clone().add(new THREE.Vector3(0, 0.2, 0)), owner: 'mod', label: `${c.id} ${p.name}` }));
+      this.termList = [...this.terminals.values()];
+      obj.userData.compId = c.id; obj.traverse((x) => (x.userData.compId = c.id));
+      this.objects.set(c.id, obj);
+      if (this.selected === c.id) this.select(c.id);
+      return;
+    }
     const P = c.t.map((t) => this.terminals.get(t).pos.clone());
     let o;
     switch (c.type) {
@@ -367,8 +434,12 @@ export class Lab {
     this.select(null);
     if (data.battery) this.setBattery(data.battery.v, false);
     if (data.light != null) this.light = data.light;
-    for (const c of data.components || []) {
+    for (const t of [...this.terminals.keys()]) if (this.terminals.get(t).owner === 'mod') this.terminals.delete(t);
+    this.termList = [...this.terminals.values()];
+    const list = [...(data.components || [])].sort((a, b) => (isModule(b.type) ? 1 : 0) - (isModule(a.type) ? 1 : 0));
+    for (const c of list) {
       const cc = { ...c, props: { ...c.props } };
+      if (isModule(c.type)) { cc.t = []; cc.pins = []; this.components.push(cc); this.rebuild(cc); continue; }
       if (c.t.some((t) => !this.terminals.has(t) || this.occupied.has(t))) continue;
       this.components.push(cc); cc.t.forEach((t) => this.occupied.set(t, cc.id)); this.rebuild(cc);
     }
@@ -557,6 +628,17 @@ export class Lab {
     }
     leds.sort((a, b) => b.b - a.b);
     this.ledLights.forEach((l, i) => { const L = leds[i]; if (L) { l.intensity = L.b * 40; l.color.set(L.color); l.position.copy(L.pos).add(new THREE.Vector3(0, 1.2, 0)); } else l.intensity = 0; });
+    // الوحدات
+    const rt0 = this.app.arduinoRT;
+    for (const c of this.components) {
+      if (!isModule(c.type)) continue;
+      const o = this.objects.get(c.id); const on = this.modPowered(c);
+      const st = (c._st ||= {}); st.on = on;
+      if (c.type === 'servo') { const p = this.ardPinOf(this.netOf(this.modPin(c, 'SIG'))); st.angle = p >= 0 ? rt0?.pins[p]?.servo ?? null : null; }
+      if (c.type === 'lcd') { const L = this.lcdState; st.ok = on && !!L?.init && this.wired(this.netOf(this.modPin(c, 'SDA')), 'ard:A4') && this.wired(this.netOf(this.modPin(c, 'SCL')), 'ard:A5'); st.lines = L?.lines; st.backlight = L?.backlight !== false; }
+      if (c.type === 'pir') st.motion = !!c.props.motion;
+      if (c.type !== 'servo') o?.userData.update?.(st, 0);
+    }
     // LED اللوحة
     const v13 = (r.V.get('ard:D13') ?? 0) - (r.V.get('ard:GND') ?? 0);
     this.ard.userData.ledL.emissiveIntensity = v13 > 2.5 ? 3 : v13 > 0.5 ? v13 * 0.6 : 0;
@@ -592,6 +674,7 @@ export class Lab {
       if (u.life <= 0) { this.root.remove(s); s.material.dispose(); this.smoke.splice(i, 1); }
     }
     for (const c of this.components) if (c.type === 'buzzer' && this.result?.comp[c.id]?.active) { const o = this.objects.get(c.id); o.userData.body.position.y = o.userData.baseY + Math.sin(t * 90) * 0.03; }
+    for (const c of this.components) if (c.type === 'servo' && c._st) this.objects.get(c.id)?.userData.update?.(c._st, dt);
     if (this.selected && this.selBox.visible) this.selBox.update();
     if (this.app.piRT?.running) this.pi.userData.ledAct.emissiveIntensity = Math.random() < 0.2 ? 3 : 0.3; else this.pi.userData.ledAct.emissiveIntensity = 0;
     this.ard.userData.ledTX.emissiveIntensity = Math.max(0, this.ard.userData.ledTX.emissiveIntensity - dt * 12);
@@ -728,6 +811,12 @@ export class Lab {
     if (!this.components.length) lines.push('لا توجد قطع على الطاولة.');
     for (const c of this.components) {
       const st = r?.comp[c.id] || {};
+      if (isModule(c.type)) {
+        const pins = c.pins.map((p) => { const net = this.netOf(this.modPin(c, p)); const ap = this.ardPinOf(net); const ws = this.components.filter((w) => w.type === 'wire' && w.t.includes(this.modPin(c, p))); return `${p}→${ap >= 0 ? (ap >= 14 ? 'A' + (ap - 14) : 'D' + ap) : ws.length ? ws.map((w) => this.terminals.get(w.t.find((t) => t !== this.modPin(c, p))).label).join('/') : 'غير موصول'}`; });
+        let extra = c.type === 'hcsr04' ? ` مسافة الجسم ${c.props.distance}cm` : c.type === 'tmp36' ? ` حرارة ${c.props.temp}°C` : c.type === 'pir' ? (c.props.motion ? ' يرصد حركة' : ' لا حركة') : c.type === 'servo' ? ` الزاوية ${c._st?.angle ?? '—'}` : c.type === 'lcd' ? ` النص: «${(this.lcdState?.lines || []).join(' | ')}»` : '';
+        lines.push(`- ${c.id} (${COMP_NAMES[c.type]}) الطاقة ${this.modPowered(c) ? '✓' : '✗ غير موصولة'} — ${pins.join('، ')}.${extra}`);
+        continue;
+      }
       let d = `- ${c.id} (${COMP_NAMES[c.type]}`;
       if (c.type === 'resistor') d += ` ${formatOhms(c.props.ohms)}`;
       if (c.type === 'led') d += ` ${LED_COLORS[c.props.color].name}, Vf≈${LED_COLORS[c.props.color].vf}V`;

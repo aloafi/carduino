@@ -1,6 +1,7 @@
 // ومضة — مشغّل كود الأردوينو (تحويل مجموعة من لغة Arduino C++ إلى JavaScript غير متزامن)
 
 const TYPES = '(?:unsigned\\s+|signed\\s+)?(?:long\\s+long|long|int|short|float|double|bool|boolean|byte|char|word|String|uint8_t|uint16_t|uint32_t|int8_t|int16_t|int32_t|size_t|void)';
+const INTT = '(?:unsigned\\s+|signed\\s+)?(?:long\\s+long|long|int|short|byte|word|uint8_t|uint16_t|uint32_t|int8_t|int16_t|int32_t|size_t)';
 export const PWM_PINS = [3, 5, 6, 9, 10, 11];
 
 export class CompileError extends Error {
@@ -86,6 +87,20 @@ export function transpileArduino(src) {
     }).join(', ');
     return `${nl}${ind}async function ${name}(${ps}) {`;
   });
+  // الأعداد الصحيحة: القسمة والتحويل تقطع الكسور مثل أردوينو الحقيقي
+  const intVars = new Set();
+  s = s.replace(new RegExp('(^|[;{}\\s(])((?:static\\s+|volatile\\s+|const\\s+)*' + INTT + ')\\s+([^;()]+);', 'g'), (m, pre, type, decl) => {
+    if (/[\[{"]/.test(decl)) return m;
+    const parts = decl.split(',').map((d) => {
+      const mm = d.match(/^\s*(\w+)\s*(?:=\s*([\s\S]+))?$/); if (!mm) return d;
+      intVars.add(mm[1]);
+      return mm[2] !== undefined ? `${mm[1]} = __int(${mm[2].trim()})` : `${mm[1]} = 0`;
+    });
+    return `${pre}${type} ${parts.join(', ')};`;
+  });
+  s = s.replace(new RegExp('\\(\\s*' + INTT + '\\s*\\)\\s*\\(', 'g'), '__int(');
+  s = s.replace(new RegExp('\\(\\s*' + INTT + '\\s*\\)\\s*([\\w.]+(?:\\([^()]*\\))?)', 'g'), '__int($1)');
+  for (const v of intVars) s = s.replace(new RegExp('(^|[;{}()\\n]\\s*)' + v + '\\s*(=|\\+=|-=|\\*=|/=)(?!=)\\s*([^;]+);', 'gm'), (m, pre, op, expr) => `${pre}${v} = __int(${op === '=' ? '' : v + ' ' + op[0] + ' '}(${expr}));`);
   // التحويلات (casts)
   s = s.replace(new RegExp('\\(\\s*' + TYPES + '\\s*\\)\\s*', 'g'), '');
   // المتغيرات
@@ -265,6 +280,7 @@ export class ArduinoRuntime {
       micros: () => Math.floor((performance.now() - self.startTime) * 1000),
       map: (x, a, b, c, d) => Math.trunc(((x - a) * (d - c)) / (b - a) + c),
       constrain: (x, a, b) => Math.min(b, Math.max(a, x)),
+      __int: (x) => { const n = Number(x); return Number.isFinite(n) ? Math.trunc(n) : 0; },
       random: (a, b) => (b === undefined ? Math.floor(Math.random() * a) : Math.floor(a + Math.random() * (b - a))),
       randomSeed() {}, abs: Math.abs, min: Math.min, max: Math.max, pow: Math.pow, sqrt: Math.sqrt, sq: (x) => x * x,
       sin: Math.sin, cos: Math.cos, floor: Math.floor, ceil: Math.ceil, round: Math.round,

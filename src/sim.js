@@ -12,7 +12,9 @@ export const LED_COLORS = {
 export const COMP_NAMES = {
   resistor: 'مقاومة', led: 'ثنائي باعث للضوء LED', button: 'زر ضغاط', buzzer: 'طنّان (Buzzer)',
   pot: 'مقاومة متغيرة (Potentiometer)', ldr: 'حساس ضوء LDR', wire: 'سلك توصيل',
+  servo: 'سيرفو SG90', hcsr04: 'حساس مسافة HC-SR04', lcd: 'شاشة LCD 16×2 (I2C)', tmp36: 'حساس حرارة TMP36', pir: 'حساس حركة PIR',
 };
+const MOD_LOAD = { servo: 220, hcsr04: 330, lcd: 170, tmp36: 50000, pir: 100000 };
 
 const GMIN = 1e-9;
 const LED_RON = 18;      // مقاومة الـLED الداخلية عند التوصيل
@@ -131,6 +133,11 @@ export function buildElements(components, netOf, env = {}) {
         const r = Math.pow(10, 6 - 3 * light);
         elems.push({ id: c.id, kind: 'R', a: n[0], b: n[1], r, comp: c.id }); break;
       }
+      case 'servo': case 'hcsr04': case 'lcd': case 'tmp36': case 'pir': {
+        const vi = (c.pins || []).indexOf('VCC'), gi = (c.pins || []).indexOf('GND');
+        if (vi >= 0 && gi >= 0) elems.push({ id: c.id, kind: 'R', a: n[vi], b: n[gi], r: MOD_LOAD[c.type], comp: c.id });
+        break;
+      }
       case 'pot': {
         const R = c.props.ohms || 10000, p = Math.min(1, Math.max(0, c.props.pos ?? 0.5));
         elems.push({ id: c.id + ':1', kind: 'R', a: n[0], b: n[1], r: Math.max(1, R * p), comp: c.id });
@@ -209,7 +216,7 @@ export function simulate(components, netOf, sources, env = {}, hint = {}) {
       if (pk > 1.2) events.push({ type: 'burn', id: c.id });
       else if (pk > 0.25) warnings.push({ code: 'RES_HOT', id: c.id, level: 'warn', msg: `${c.id} تستهلك ${ltr((pk * 1000).toFixed(0) + ' mW')} وهي أكثر من قدرتها (250mW) — بتسخن جداً.` });
     }
-    if (c.type !== 'wire' && n.length >= 2 && n[0] === n[1] && c.type !== 'pot') {
+    if (c.type !== 'wire' && n.length >= 2 && n[0] === n[1] && c.type !== 'pot' && !MOD_LOAD[c.type]) {
       warnings.push({ code: 'SAME_NET', id: c.id, level: 'warn', msg: `طرفا ${c.id} في نفس العمود المتصل بالبريدبورد — القطعة مقصورة ولن يمر فيها تيار. حط كل ساق في عمود مختلف.` });
     }
     comp[c.id] = out;

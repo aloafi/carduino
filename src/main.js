@@ -7,8 +7,11 @@ import { createEditor } from './core/editor';
 import { route, startRouter, setHash } from './core/router';
 import { newProject, parseProject, shareUrl, decodeShare, downloadProject, pickProjectFile, ProjectError } from './core/project';
 import { chatStream } from './core/ai';
+import { applyIcons, icon } from './core/icons';
+applyIcons();
 import { Lab, EXAMPLES, ARD_POS, PI_POS, BAT_POS, DMM_POS, TRAY_POS } from './lab.js';
 import { Guide } from './guide.js';
+import { initBuilder } from './builderUI.js';
 import { ArduinoRuntime, ARDUINO_EXAMPLES } from './arduino.js';
 import { PiRuntime, PI_EXAMPLES } from './pi.js';
 import { SolderBench } from './solder.js';
@@ -35,7 +38,7 @@ renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFShadowMap;
 
 const scene = new THREE.Scene();
-const skyTex = (() => { const c = document.createElement('canvas'); c.width = 16; c.height = 512; const g = c.getContext('2d'); const gr = g.createLinearGradient(0, 0, 0, 512); gr.addColorStop(0, '#bfe3ff'); gr.addColorStop(0.55, '#fff1d6'); gr.addColorStop(1, '#ffd9a8'); g.fillStyle = gr; g.fillRect(0, 0, 16, 512); const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t; })();
+const skyTex = (() => { const c = document.createElement('canvas'); c.width = 16; c.height = 512; const g = c.getContext('2d'); const gr = g.createLinearGradient(0, 0, 0, 512); gr.addColorStop(0, '#f4f4f2'); gr.addColorStop(0.6, '#ecebe8'); gr.addColorStop(1, '#e2e1dd'); g.fillStyle = gr; g.fillRect(0, 0, 16, 512); const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t; })();
 scene.background = skyTex;
 const pmrem = new THREE.PMREMGenerator(renderer);
 const envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
@@ -71,8 +74,10 @@ app.arduinoRT = new ArduinoRuntime({
   readPin: (p) => lab.readArduinoPin(p),
   serial: (t) => { appendOut('ard', t); lab.ard.userData.ledTX.emissiveIntensity = 3; serialTx++; },
   onError: (e) => showErrors('ard', e),
-  onState: (r) => { setDot('ard', r); lab._floatWarned = false; if (r) clearErrors('ard'); lab.log({ type: r ? 'arduino-start' : 'arduino-stop' }); },
+  onState: (r) => { setDot('ard', r); lab._floatWarned = false; if (r) { clearErrors('ard'); lab.lcdState = null; } lab.log({ type: r ? 'arduino-start' : 'arduino-stop' }); lab.dirty = true; },
   warn: (m) => toast(m, 'warn'),
+  lcd: (o) => { lab.lcdOp(o); lab.dirty = true; },
+  pulseIn: (p, l, t) => lab.pulseIn(p, l, t),
 });
 app.piRT = new PiRuntime({
   onPins: () => { lab.dirty = true; },
@@ -137,12 +142,21 @@ function renderHint(step) {
 }
 function setTool(t) { lab.setTool(t); }
 lab.on('tool', (t) => {
-  $$('#palette button').forEach((b) => b.classList.toggle('active', b.dataset.tool === t));
+  $$('#palette button[data-tool]').forEach((b) => b.classList.toggle('active', b.dataset.tool === t));
   renderHint();
   $('#dmm').classList.toggle('hidden', t !== 'meter' || app.mode !== 'lab');
   canvas.style.cursor = t === 'select' ? 'default' : 'crosshair';
 });
-$$('#palette button').forEach((b) => (b.onclick = () => { ensureAudio(); setTool(b.dataset.tool); }));
+$$('#palette button[data-tool]').forEach((b) => (b.onclick = () => { ensureAudio(); setTool(b.dataset.tool); }));
+/** يضيف وحدة؛ داخل درس «ابنِ فكرتي» يأخذ الرقم المتوقع في الخطة عشان تطابق الأشباح */
+app.addModuleFor = (type) => {
+  ensureAudio(); setTool('select');
+  const s = guide.step; const want = s?.addModule === type && s.comp && !lab.components.some((x) => x.id === s.comp) ? s.comp : null;
+  const c = lab.add(type, [], {}, want ? { id: want } : {});
+  if (c) { lab.select(c.id); if (!guide.lesson) toast(`أضفت ${COMP_NAMES[c.type]} — وصّل أطرافه بالأسلاك`, 'info'); }
+  return c;
+};
+$$('#palette button[data-mod]').forEach((b) => (b.onclick = () => app.addModuleFor(b.dataset.mod)));
 lab.on('hint', (s) => renderHint(s));
 lab.on('trayPick', () => renderHint());
 lab.on('meter', (r) => {
@@ -186,7 +200,13 @@ function renderProps(c, board) {
     if (c.type === 'ldr') h += `<div class="row"><span>الإضاءة المحيطة ☀️</span><b>${Math.round(lab.light * 100)}%</b></div><input id="pLight" type="range" min="0" max="1" step="0.01" value="${lab.light}" />
       <div class="note">مقاومة الـLDR الآن ≈ ${formatOhms(Math.pow(10, 6 - 3 * lab.light))} (ظلام ≈ 1MΩ، إضاءة قوية ≈ 1kΩ)</div>`;
     if (c.type === 'button') h += `<button class="wide holdbtn" id="pHold">✋ اضغط مطولاً هنا</button>`;
+    if (c.type === 'hcsr04') h += `<div class="row"><span>المسافة أمام الحساس</span><b>${c.props.distance} cm</b></div><input id="pDist" type="range" min="2" max="300" step="1" value="${c.props.distance}" />`;
+    if (c.type === 'tmp36') h += `<div class="row"><span>حرارة الغرفة</span><b>${c.props.temp}°C</b></div><input id="pTemp" type="range" min="-10" max="60" step="1" value="${c.props.temp}" />`;
+    if (c.type === 'pir') h += `<button class="wide holdbtn ${c.props.motion ? 'down' : ''}" id="pMotion">${c.props.motion ? '🚶 حركة الآن — اضغط للإيقاف' : '🚶 حرّك شخصاً أمام الحساس'}</button>`;
+    if (c.type === 'servo') h += `<div class="row"><span>الزاوية</span><b>${c._st?.angle ?? '—'}°</b></div>`;
+    if (['servo', 'hcsr04', 'lcd', 'tmp36', 'pir'].includes(c.type)) h += `<div class="note">${c.pins.map((p) => `<b>${p}</b> ${lab.components.some((w) => w.type === 'wire' && w.t.includes(c.id + ':' + p)) ? '✓' : '○'}`).join(' &nbsp; ')}</div>`;
     if (c.type === 'pot') h += `<div class="readings">${reading('جهد الطرف الأوسط', (lab.voltageAt(lab.netOf(c.t[1])) ?? 0).toFixed(2) + 'V')}${reading('التيار', formatI(st.i || 0))}${reading('القدرة', ((st.p || 0) * 1000).toFixed(1) + 'mW')}</div>`;
+    else if (['servo', 'hcsr04', 'lcd', 'tmp36', 'pir'].includes(c.type)) h += `<div class="readings">${reading('الطاقة', lab.modPowered(c) ? '✓ موصولة' : '✗ غير موصولة')}${reading('التيار', formatI(st.i || 0))}</div>`;
     else if (c.type !== 'wire') h += `<div class="readings">${reading('التيار', formatI(st.i || 0))}${reading('الجهد', (st.v || 0).toFixed(2) + 'V')}${reading('القدرة', ((st.p || 0) * 1000).toFixed(1) + 'mW')}</div>`;
     else h += `<div class="readings">${reading('التيار', formatI(st.i || 0))}${reading('من', lab.terminals.get(c.t[0]).label.replace(/^(أردوينو|راسبيري: )/, ''))}${reading('إلى', lab.terminals.get(c.t[1]).label.replace(/^(أردوينو|راسبيري: )/, ''))}</div>`;
     if (c.type === 'led') h += `<div class="note">الأنود (+) في <b>${lab.terminals.get(c.t[0]).label}</b> • الكاثود (−) في <b>${lab.terminals.get(c.t[1]).label}</b>${st.active ? ` • السطوع ${Math.round(Math.min(1, st.brightness) * 100)}%` : ''}</div>`;
@@ -204,6 +224,9 @@ function renderProps(c, board) {
   $$('#props [data-wc]').forEach((i) => (i.onclick = () => lab.update(c.id, { color: i.dataset.wc })));
   $('#pPos')?.addEventListener('input', (e) => { c.props.pos = +e.target.value; const o = lab.objects.get(c.id); o?.userData.setPos?.(c.props.pos); lab.dirty = true; propsDirty = true; });
   $('#pLight')?.addEventListener('input', (e) => { lab.light = +e.target.value; lab.dirty = true; propsDirty = true; });
+  $('#pDist')?.addEventListener('input', (e) => { c.props.distance = +e.target.value; e.target.previousElementSibling.querySelector('b').textContent = c.props.distance + ' cm'; });
+  $('#pTemp')?.addEventListener('input', (e) => { c.props.temp = +e.target.value; e.target.previousElementSibling.querySelector('b').textContent = c.props.temp + '°C'; lab.dirty = true; });
+  $('#pMotion')?.addEventListener('click', () => { c.props.motion = !c.props.motion; lab.dirty = true; renderProps(c); });
   $('#pDel')?.addEventListener('click', () => lab.remove(c.id));
   $('#pFix')?.addEventListener('click', () => lab.repair(c.id));
   $('#pAsk')?.addEventListener('click', () => askAI(`اشرح لي القطعة ${c.id} (${COMP_NAMES[c.type]}) في دائرتي: وظيفتها، هل هي موصولة صح، وقيم التيار والجهد عليها وهل هي آمنة؟`));
@@ -318,6 +341,8 @@ const VIEWS = {
   dmm: { p: [30, 44, 62], t: [28, 0, 18] },
   arduino: { p: [ARD_POS.x + 2, 30, 27], t: [ARD_POS.x, 0, -1] },
   pi: { p: [PI_POS.x - 2, 30, 26], t: [PI_POS.x, 0, -4] },
+  wiring: { p: [-17, 50, 48], t: [-17, 0, 0] },
+  modules: { p: [0, 62, 34], t: [0, 0, -17] },
 };
 let tween = null;
 app.goView = (n) => goView(n);
@@ -383,6 +408,7 @@ async function runActive() {
   else { $('#outPi').textContent = ''; serialBuf.pi = ''; appendOut('pi', '$ python3 main.py\n'); await app.piRT.start(app.getCode('pi')); }
 }
 $('#btnRun').onclick = runActive;
+app.runActive = () => { setCTab('ard'); return runActive(); };
 $('#btnStop').onclick = () => (ctab === 'ard' ? app.arduinoRT.stop() : app.piRT.stop());
 $('#btnClearOut').onclick = () => { serialBuf[ctab] = ''; $(ctab === 'ard' ? '#outArd' : '#outPi').textContent = ''; };
 $('#btnExplain').onclick = () => askAI(ctab === 'ard' ? 'اشرح كود الأردوينو الحالي باختصار، وهل التوصيل في المختبر يطابق المنافذ المستخدمة في الكود؟ ونبهني على أي خطأ أو تحسين.' : 'اشرح كود بايثون للراسبيري باختصار، وهل التوصيل يطابق أرقام GPIO؟ ونبهني على أي خطأ.');
@@ -475,18 +501,19 @@ app.openProjects = openProjects;
 // ———————————————————————————— الشاشة الرئيسية ومسار التعلّم
 function celebrate() {
   const c = document.createElement('canvas'); c.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:90'; c.width = innerWidth; c.height = innerHeight; document.body.appendChild(c);
-  const g = c.getContext('2d'); const cols = ['#ffd23f', '#3ddc97', '#4cc9f0', '#ff6b9a', '#9b5de5', '#ff8c42'];
+  const g = c.getContext('2d'); const cols = ['#f5a524', '#18181b', '#a1a1aa', '#16a34a', '#2563eb'];
   const P = Array.from({ length: 160 }, () => ({ x: innerWidth / 2, y: innerHeight / 3, vx: (Math.random() - 0.5) * 16, vy: -Math.random() * 13 - 3, c: cols[Math.floor(Math.random() * cols.length)], s: 6 + Math.random() * 7, r: Math.random() * 6 }));
-  let f = 0; const step = () => { g.clearRect(0, 0, c.width, c.height); P.forEach((p) => { p.vy += 0.35; p.x += p.vx; p.y += p.vy; p.r += 0.15; g.save(); g.translate(p.x, p.y); g.rotate(p.r); g.fillStyle = p.c; g.strokeStyle = '#1b1b2f'; g.lineWidth = 2; g.fillRect(-p.s / 2, -p.s / 3, p.s, p.s * 0.66); g.strokeRect(-p.s / 2, -p.s / 3, p.s, p.s * 0.66); g.restore(); }); if (++f < 140) requestAnimationFrame(step); else c.remove(); }; step();
+  let f = 0; const step = () => { g.clearRect(0, 0, c.width, c.height); P.forEach((p) => { p.vy += 0.35; p.x += p.vx; p.y += p.vy; p.r += 0.15; g.save(); g.translate(p.x, p.y); g.rotate(p.r); g.fillStyle = p.c; g.fillRect(-p.s / 2, -p.s / 3, p.s, p.s * 0.66); g.restore(); }); if (++f < 140) requestAnimationFrame(step); else c.remove(); }; step();
 }
 app.celebrate = celebrate;
 const guide = new Guide(app);
 app.guide = guide;
+initBuilder(app);
 function renderHome() {
   const prog = store.get('progress', {});
   const total = LESSONS.length, doneN = LESSONS.filter((l) => prog[l.id]).length;
   const stars = Object.values(prog).reduce((a, b) => a + b, 0);
-  $('#homeStats').innerHTML = `<span>⭐ ${stars}</span><span>✅ ${doneN}/${total}</span>`;
+  $('#homeStats').innerHTML = `<span>${doneN}/${total} درس</span><span>${stars} نجمة</span>`;
   $('#path').innerHTML = LESSONS.map((l, i) => {
     const st = prog[l.id] || 0;
     const next = !st && LESSONS.slice(0, i).every((x) => prog[x.id]);

@@ -34,7 +34,7 @@ export function makeBench() {
   // حصيرة ESD مطاطية واقعية
   const W = 150, D = 104;
   const tex = canvasTex(2048, 1420, (c, w, h) => {
-    c.fillStyle = '#2f6f5e'; c.fillRect(0, 0, w, h);
+    c.fillStyle = '#4b5563'; c.fillRect(0, 0, w, h);
     const img = c.getImageData(0, 0, w, h); const d = img.data;
     for (let i = 0; i < d.length; i += 4) { const n = (Math.random() - 0.5) * 14; d[i] += n; d[i + 1] += n; d[i + 2] += n; }
     c.putImageData(img, 0, 0);
